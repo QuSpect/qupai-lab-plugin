@@ -1,5 +1,14 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## 0.6.3
+
+On a lab workstation, 2026-11-27 to 2026-11-29, a member's scripts worked the bench for three days through
+`lab.request("POST", "/v1/instruments/<id>/read|write/<op>", …)`, and every run's manifest said `calls: 0`.
+
+- `lab.request` on an instrument's op (`/v1/instruments/<id>/read|write|check/<op>`) counts in the run's `calls`
+  (the manifest, and a live run's `QUPAI_METRIC` `calls`), a refused call too, as a role's calls (`Instrument.read`,
+  `write`, `check`) always did. Other routes still don't count. A role's call is still counted once.
+
 ## 0.6.2
 
 On a lab workstation, 2026-11-26, QuPai's gateway answered every call `429 Too Many Requests` ("too many requests

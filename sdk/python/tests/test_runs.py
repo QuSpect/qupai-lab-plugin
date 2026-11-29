@@ -66,6 +66,39 @@ def run(folder: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str
                           timeout=60, check=False)
 
 
+RAW_CALLS = """\
+import sys
+from qupai_lab import Lab, LabError
+
+lab = Lab.from_env(record="calls.jsonl")
+with lab.machine(sys.argv[1]) as m:
+    gen, scope = m.role("dg822_pro_usb").id, m.role("tbs1104_usb").id
+    lab.request("GET", "/v1/machines")
+    lab.request("POST", f"/v1/instruments/{gen}/write/set_waveform",
+                {"channel": 1, "shape": "sine", "frequency_hz": 100, "amplitude_v": 1.0}, unwrap=True)
+    lab.request("POST", f"/v1/instruments/{scope}/read/acquire", {"channel": 1, "points": 10}, unwrap=True)
+    try:
+        lab.request("POST", f"/v1/instruments/{gen}/write/no_such_op", {})
+    except LabError:
+        pass
+    m.role("tbs1104_usb").read("acquire", channel=1, points=10)
+print(lab.out)
+"""
+
+
+def test_a_scripts_own_op_calls_count_in_its_manifest(fake: FakeInstruCore, tmp_path: Path) -> None:
+    """``lab.request`` on an instrument's op counts in ``calls`` as a role's call does, a refused one too; other
+    routes don't. A script that worked its instruments only through ``lab.request`` left manifests saying
+    ``calls: 0`` after hours of calls."""
+    _, folder, _ = project(tmp_path, fake.url, RAW_CALLS)
+    done = run(folder, "signal-bench-sim")
+    assert done.returncode == 0, done.stderr
+    out = Path(done.stdout.strip())
+    assert json.loads((out / "manifest.json").read_text())["calls"] == 4  # write, read, refused, the role's read
+    ops = [x["path"].rsplit("/", 1)[-1] for x in lines(out / "calls.jsonl") if "/instruments/" in x["path"]]
+    assert ops == ["set_waveform", "acquire", "no_such_op", "acquire"]
+
+
 def test_a_rehearsal_has_its_run_folder(fake: FakeInstruCore, tmp_path: Path) -> None:
     place, folder, sha = project(tmp_path, fake.url)
     done = run(folder, "signal-bench-sim")
