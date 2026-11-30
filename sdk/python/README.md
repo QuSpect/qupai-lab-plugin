@@ -113,7 +113,7 @@ the key's member holds a role on; another bench answers `NOT_FOUND`.
 | `declare_changes(experiment, changes)` | Writes `<experiment>/changes.json` with a live run's changes declared, not rehearsed: for a lab with no simulated copy ([below](#declaring-a-live-runs-changes-without-a-rehearsal)) |
 | `lab.input(name)` | `inputs/<name>` of the experiment: parsed when it is `.json`, else its text |
 | `lab.out`, `lab.experiment`, `lab.inputs` | This run's folder, the experiment's folder, its `inputs/` (paths) |
-| `lab.request(method, path, body)` | Any other InstruCore route, with the same headers, record and errors |
+| `lab.request(method, path, body)` | Any other InstruCore route, with the same headers, record and errors; an instrument's op call (`/v1/instruments/<id>/read\|write\|check/<op>`) counts in the run's `calls` like a role's |
 
 ## Where a script's outputs go
 

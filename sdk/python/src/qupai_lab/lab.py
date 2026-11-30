@@ -43,6 +43,8 @@ SAY_EVERY_S = 30.0
 # a queue request (DELETE) are too.
 _REPEATABLE_POST = re.compile(r"/v1/instruments/[^/]+/(?:read|check)/[^/]+|/v1/machines/[^/]+/sessions(?:/renew|/end)?")
 _REPEATABLE_DELETE = re.compile(r"/v1/session-requests/[^/]+")
+# An instrument's op call: what a run's ``calls`` counts (``Lab.request`` and ``Instrument`` alike).
+_OP_CALL = re.compile(r"/v1/instruments/[^/?]+/(?:read|write|check)/[^/?]+(?:\?.*)?")
 CALLS_EVERY_S = 5.0  # inside a run, the ``calls`` point at most this often
 # After the lab refused a call of the official moku package because the run's session ended, how long the package
 # has to read that answer before the script is stopped in its main thread: stopping it while the package is still
@@ -497,8 +499,15 @@ class Lab:
         without one; 60 s at most each time, 5 minutes in all) and asks again, said once on stderr, for a call that
         may be sent again (a read, the machine list, a session's start, renewal and end). A write is asked again only
         after the gateway's own ``429``, which it answers before the call reaches the lab (``pace``). Each call is
-        one line of the record; ``note`` adds fields to it. ``unwrap``: answer an op call's ``result``."""
-        return self._request(method, path, body, note=note, record=record, unwrap=unwrap).data
+        one line of the record; ``note`` adds fields to it. ``unwrap``: answer an op call's ``result``. An
+        instrument's op call (``/v1/instruments/<id>/read|write|check/<op>``) counts in the run's ``calls``, a refused
+        one too, as ``Instrument``'s calls do."""
+        if not (record and _OP_CALL.fullmatch(path)):
+            return self._request(method, path, body, note=note, record=record, unwrap=unwrap).data
+        try:
+            return self._request(method, path, body, note=note, record=record, unwrap=unwrap).data
+        finally:
+            self._called()
 
     def _line(self, method: str, path: str, body: Any, note: dict[str, Any] | None = None) -> dict[str, Any]:
         return {"time": now_iso(), "method": method, "path": path, **(note or {}), "args": body}
@@ -1445,7 +1454,7 @@ class Instrument:
         lab.check_running()
         counted = False
         try:
-            return lab.request("POST", path, args, note=note, unwrap=unwrap)
+            return lab._request("POST", path, args, note=note, unwrap=unwrap).data
         except LabError as e:
             lab._called()  # a refused call counts too, and is told with the run's end
             counted = True
