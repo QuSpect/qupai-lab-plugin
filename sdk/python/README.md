@@ -118,8 +118,8 @@ the key's member holds a role on; another bench answers `NOT_FOUND`.
 ## Where a script's outputs go
 
 Each execution of an experiment's script has its own **run folder**, `<experiment>/runs/<id>/`. A live run's id is
-its job; a rehearsal's is the UTC time it started and four random hex digits (`20261122-021116-a3f9`), so the
-folders sort by time. `Lab.from_env()` makes it for a script run as `python run.py …`, at the script's first call
+its job; any other's (a rehearsal's, a direct run's) is the UTC time it started and four random hex digits
+(`20261122-021116-a3f9`), so the folders sort by time. `Lab.from_env()` makes it for a script run as `python run.py …`, at the script's first call
 or output, and a relative path given to `record`, `lab.save`, `lab.table` or `lab.changes` is inside it. The
 experiment's own folder keeps only what a person writes, and the latest rehearsal's `changes.json` (or the
 [declared](#declaring-a-live-runs-changes-without-a-rehearsal) one), which a live run's card reads:
@@ -141,11 +141,15 @@ experiments/
         └── 01a20106-20c6-…/          a live run, its job's id: the same files, and output.log
 ```
 
-`manifest.json` says what ran and how it ended: `run`, `kind` (`rehearsal` or `live`), `simulated` (every machine
-held was a simulated copy), `experiment`, `script` and `script_blob` (its git blob id), `argv`, `commit` and
+`manifest.json` says what ran and how it ended: `run`, `kind` (how it ran: `live`, a confirmed run of the
+platform's; `direct`, a person's own script on a lab they work directly, [`Lab.from_qupai`](#outside-qupai-with-your-own-sign-in);
+`rehearsal`, a script in a project's sandbox without a run), `simulated` (every machine it worked was a simulated
+copy), `experiment`, `script` and `script_blob` (its git blob id), `argv`, `commit` and
 `dirty` (the experiment differed from the commit, `runs/` aside), `inputs` (each file of `inputs/` with its size and
 blob id), `lab` (the listing, from a sandbox door's or the gateway's REST door's address; no address is kept), `machines` (each one used:
-`requested`, `machine`, `kind`, `session`, `held`, `held_at`, `released_at`), `official_sdk` (each device worked with
+`requested`, `machine`, `kind`, `session`, `held`, `held_at`, `released_at`; a block's machine, and the machine of
+each instrument the script called through `lab.request`, noted once with `held` false, since a session of the
+person's or another block holds it), `official_sdk` (each device worked with
 a manufacturer's own package, [`m.moku()`](#a-moku-with-the-official-sdk): `package`, `version`, `machine`, `device`;
 the lab records those calls), `started_at`, `ended_at`, `status`
 (`running`, `ended`, `failed` after an uncaught exception, `stopped` by a signal), `exit_code` and `error` (a live
@@ -162,7 +166,7 @@ later) and `versions`.
 `experiments/INDEX.md` lists each experiment (newest first: its date, from the folder's name, and its README's
 title, without a date of its own) and each of its runs: kind,
 machine, commit (`*`: it differed), start, status and calls; a run folder without a manifest (from an SDK before
-0.3.0) is listed by name. A rehearsal writes it as it ends, `qupai-lab run`
+0.3.0) is listed by name. A rehearsal or a direct run writes it as it ends, `qupai-lab run`
 after a live run, and `qupai-lab index` on demand. A script outside a folder named `experiments` leaves it alone.
 
 `Lab.from_env(runs=False)`, or `QUPAI_LAB_RUNS=0`, makes no run folder: paths are then as given, from the working
@@ -480,19 +484,35 @@ and sends the same call again, said once on stderr:
 qupai-lab: rate-limited by the platform; waiting 1 min, then asking again (GET /v1/machines: Too many requests from this address; retry in a minute). One call waits 5 min at most
 ```
 
-- **What is sent again**: a call that may be sent again whatever became of the first, after any `429` and after a
-  `503` that names a `Retry-After`: every GET (the machine list, a machine, a queue request, a reference), an
-  instrument's `read` and `check` ops, a session's start, renewal and end, withdrawing a queue request; and a write
-  after the gateway's own `429` (its `urn:qupai:problem:rate` document), which never reached the lab. A write refused
-  any other way is never sent twice, since it may have reached the instrument: it raises at once, and says so.
+The way to the lab can be down for a moment too, while the platform, its gateway or the way to the lab's PC
+restarts. The SDK waits that out the same way:
+
+```
+qupai-lab: the platform is unavailable for now (503); waiting 5 s, then asking again (POST /v1/instruments/moku/read/vendor.get_data: The service is unreachable; retry shortly). One call waits 5 min at most
+```
+
+- **What is sent again, whatever it is**: a call that never reached the lab. That is a call refused by the gateway's
+  own `429` (its `urn:qupai:problem:rate` document), one the gateway could not connect to the lab for (its `503`
+  `unavailable` with `forwarded: false`), and one the SDK could not open a connection for (refused, the door's
+  socket gone, no route, a name that does not resolve).
+- **What else is sent again**: a call that may be sent again whatever became of the first. That is every GET (the
+  machine list, a machine, a queue request, a reference), an instrument's `read` and `check` ops, a session's
+  start, renewal and end, and withdrawing a queue request. They are sent again after any `429`, after a `503` that
+  names a `Retry-After`, and when the way to the lab broke after the call may have left: the gateway's `503`
+  `unavailable`, a `502`, `503` or `504` of a proxy on the way (a page that is neither the lab's nor the gateway's,
+  such as the workstation door's), or a connection that broke before the answer.
+- **Never sent twice**: a write refused any other way, since it may have reached the instrument. It raises at once,
+  and says so. Neither is a call that timed out (it may still be running at the lab), nor one the lab itself refused:
+  InstruCore's `DEVICE_ERROR` (502), `DEVICE_OFFLINE` (503) and `DEVICE_TIMEOUT` (504) are the instrument's answers.
 - **How long**: the `Retry-After` the answer names (seconds or an HTTP date), else 2 s doubling with each try; at
   least 1 s and at most 60 s each time, 5 minutes in all for one call. Then the refusal is raised, with `retries` and
   `waited_s` in its `detail`, and said on stderr. The record's line has `retries` and `waited_s` too, and the manifest
   counts the waits (`rate_limited`).
 - A signal while a session's start waits stops the script at once: nothing was started. The block's end (`sessions/end`)
   waits as long as it must, within the 5 minutes, so a bench is not left held because the platform was busy.
-- `Lab.from_qupai`'s first question (`GET /v1/me/lab-access`) waits the same way, and so do the official `moku`
-  package's calls at their stand-in, within the package's patience ([above](#a-moku-with-the-official-sdk)).
+- `Lab.from_qupai`'s first question (`GET /v1/me/lab-access`) waits the same way, a restart included. The official
+  `moku` package's calls wait for the gateway's `429` at their stand-in, within the package's patience
+  ([above](#a-moku-with-the-official-sdk)).
 
 | Code | What it means |
 | --- | --- |

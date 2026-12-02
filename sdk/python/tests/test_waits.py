@@ -7,8 +7,10 @@ nothing for 8 minutes while it waited, until it was killed."""
 
 from __future__ import annotations
 
+import errno
 import json
 import signal
+import socket
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -163,6 +165,7 @@ def test_a_write_the_gateway_refused_at_its_door_is_sent_again(lab: Lab, fake: F
     (429, {"error": {"code": "TOO_MANY", "message": "slow down", "detail": {}}}, "application/json"),  # not the gateway
     (429, b"Too Many Requests", "text/plain"),
     (503, UNAVAILABLE, PROBLEM),  # may come after the call reached the lab (the gateway's upstream failed)
+    (502, b"<html>502 Bad Gateway</html>", "text/html"),  # a proxy on the way: the call may have left it
 ])
 def test_a_write_that_may_have_reached_the_lab_is_never_sent_twice(
     lab: Lab, fake: FakeInstruCore, clock: Clock, capsys, status: int, body: Any, content_type: str
@@ -176,14 +179,111 @@ def test_a_write_that_may_have_reached_the_lab_is_never_sent_twice(
     assert "is not sent again: a write that may have reached the lab is never sent twice" in capsys.readouterr().err
 
 
-def test_a_503_is_waited_for_only_when_it_names_retry_after(lab: Lab, fake: FakeInstruCore, clock: Clock) -> None:
-    rate_limited(fake, "GET", "/v1/machines", status=503, body=UNAVAILABLE, retry_after="5")
+# ── a restart: the way to the lab down for a moment (2026-12-02) ────────────────────────────────
+# Production, 2026-12-01: while the platform was updated, the gateway answered a member's script "UNAVAILABLE: The
+# service is unreachable; retry shortly" (503, no Retry-After) for some seconds at a time; the script raised, and
+# two runs of an hour stopped half way.
+
+NOT_SENT = {**UNAVAILABLE, "detail": "The service could not be reached and the request was not sent; retry shortly",
+            "forwarded": False}
+OFFLINE = {"error": {"code": "DEVICE_OFFLINE", "message": "the oscilloscope is off", "detail": {}}}
+
+
+def test_the_gateways_503_is_waited_out_for_a_read(lab: Lab, fake: FakeInstruCore, clock: Clock, capsys) -> None:
+    rate_limited(fake, "GET", "/v1/machines", status=503, body=UNAVAILABLE, retry_after="5", times=2)
     lab.machines()
-    assert clock.slept == [5.0]
-    rate_limited(fake, "GET", "/v1/machines", status=503, body=UNAVAILABLE, retry_after=None)
-    with pytest.raises(LabError) as e:
-        lab.machines()
-    assert e.value.code == "UNAVAILABLE" and clock.slept == [5.0]
+    assert clock.slept == [5.0, 5.0]
+    rate_limited(fake, "GET", "/v1/machines", status=503, body=UNAVAILABLE, retry_after=None)  # a gateway before it
+    lab.machines()
+    assert clock.slept == [5.0, 5.0, 2.0]
+    assert ("the platform is unavailable for now (503); waiting 5 s, then asking again (GET /v1/machines: The service "
+            "is unreachable; retry shortly)") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("status", "body", "content_type"), [
+    (502, b"<html><center>502 Bad Gateway</center></html>", "text/html"),
+    (503, b"Service Unavailable", "text/plain"),
+    (504, b"<html>504 Gateway Time-out</html>", "text/html"),
+    (502, b"the platform did not answer the workstation's door", "text/plain; charset=utf-8"),
+], ids=["web-502", "plain-503", "web-504", "door-502"])
+def test_a_proxys_answer_on_the_way_is_waited_out_for_a_read_never_a_write(
+    lab: Lab, fake: FakeInstruCore, clock: Clock, capsys, status: int, body: bytes, content_type: str
+) -> None:
+    with lab.machine("signal-bench-sim") as m:
+        rate_limited(fake, "POST", READ, status=status, body=body, content_type=content_type, retry_after=None)
+        assert m.role("tbs1104_usb").read("acquire", channel=1)["channel"] == 1
+        assert clock.slept == [2.0]
+        rate_limited(fake, "POST", WRITE, status=status, body=body, content_type=content_type, retry_after=None)
+        with pytest.raises(LabError):
+            m.role("dg822_pro_usb").write("set_output", channel=1, on=True)
+    assert len(fake.calls("POST", WRITE)) == 1 and clock.slept == [2.0]
+    assert "is not sent again: a write that may have reached the lab is never sent twice" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_the_labs_own_answer_is_raised_at_once(lab: Lab, fake: FakeInstruCore, clock: Clock, status: int) -> None:
+    """InstruCore's DEVICE_ERROR (502), DEVICE_OFFLINE (503), DEVICE_TIMEOUT (504): the instrument answered."""
+    with lab.machine("signal-bench-sim") as m:
+        rate_limited(fake, "POST", READ, status=status, body=OFFLINE, content_type="application/json", retry_after=None)
+        with pytest.raises(LabError) as e:
+            m.role("tbs1104_usb").read("acquire", channel=1)
+    assert e.value.code == "DEVICE_OFFLINE" and clock.slept == []
+
+
+def test_a_write_the_gateway_could_not_send_is_sent_again(lab: Lab, fake: FakeInstruCore, clock: Clock) -> None:
+    """The gateway's 503 with forwarded false: it could not connect to the lab, so nothing of the call was sent."""
+    with lab.machine("signal-bench-sim") as m:
+        rate_limited(fake, "POST", WRITE, status=503, body=NOT_SENT, retry_after="5", times=3)
+        m.role("dg822_pro_usb").write("set_output", channel=1, on=True)
+    assert len(fake.calls("POST", WRITE)) == 4 and clock.slept == [5.0, 5.0, 5.0]
+    assert len(lab._writes) == 1
+
+
+def _failing(lab: Lab, reasons: list[BaseException]) -> list[str]:
+    """The Lab's connections fail with ``reasons`` in turn, then open as before; answers the paths they failed for."""
+    real, failed = lab._open, []
+
+    def open_(req: urllib.request.Request, timeout: float) -> Any:
+        if reasons:
+            failed.append(urllib.request.urlparse(req.full_url).path)
+            raise reasons.pop(0)
+        return real(req, timeout=timeout)
+
+    lab._open = open_
+    return failed
+
+
+def test_a_write_whose_connection_never_opened_is_sent_again(lab: Lab, fake: FakeInstruCore, clock: Clock,
+                                                              capsys) -> None:
+    with lab.machine("signal-bench-sim") as m:
+        failed = _failing(lab, [urllib.error.URLError(ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")),
+                                urllib.error.URLError(FileNotFoundError(errno.ENOENT, "No such file")),
+                                urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "not known"))])
+        m.role("dg822_pro_usb").write("set_output", channel=1, on=True)
+    assert len(failed) == 3 and len(fake.calls("POST", WRITE)) == 1 and clock.slept == [2.0, 4.0, 8.0]
+    assert len(lab._writes) == 1
+    assert "the platform could not be reached; waiting 2 s, then asking again (POST " in capsys.readouterr().err
+
+
+def test_a_connection_that_broke_is_waited_out_for_a_read_never_a_write(lab: Lab, fake: FakeInstruCore,
+                                                                         clock: Clock) -> None:
+    with lab.machine("signal-bench-sim") as m:
+        _failing(lab, [ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")])
+        assert m.role("tbs1104_usb").read("acquire", channel=1)["channel"] == 1
+        assert clock.slept == [2.0]
+        _failing(lab, [ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")])
+        with pytest.raises(LabError) as e:
+            m.role("dg822_pro_usb").write("set_output", channel=1, on=True)
+    assert e.value.code == "UNREACHABLE" and clock.slept == [2.0]
+
+
+def test_a_call_that_timed_out_is_raised_at_once(lab: Lab, fake: FakeInstruCore, clock: Clock) -> None:
+    """It may still be running at the lab: a read is not sent a second time either."""
+    with lab.machine("signal-bench-sim") as m:
+        _failing(lab, [TimeoutError("timed out")])
+        with pytest.raises(LabError) as e:
+            m.role("tbs1104_usb").read("acquire", channel=1)
+    assert e.value.code == "UNREACHABLE" and clock.slept == []
 
 
 def test_a_signal_while_a_session_start_waits_stops_the_script(lab: Lab, fake: FakeInstruCore) -> None:

@@ -223,9 +223,12 @@ def test_an_unreachable_platform(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     sign_in(tmp_path, monkeypatch, f"http://127.0.0.1:{port}")
+    slept: list[float] = []
+    monkeypatch.setattr(direct, "_sleep", slept.append)
     with pytest.raises(LabError) as e:
         Lab.from_qupai("sim")
     assert e.value.code == "UNREACHABLE" and f"127.0.0.1:{port}" in e.value.message
+    assert sum(slept) == 242.0  # waited out as a restart would be, 5 minutes at most
 
 
 def test_the_command_line_lists_a_direct_labs_machines(
@@ -285,8 +288,11 @@ def test_the_doors_default_socket_is_used_when_it_exists(
 def test_a_door_that_does_not_answer(door_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sign_in(tmp_path, monkeypatch, "https://qupai.example")
     monkeypatch.setenv(direct.SOCKET_ENV, door_path)  # no one listens there
+    slept: list[float] = []
+    monkeypatch.setattr(direct, "_sleep", slept.append)
     with pytest.raises(LabError) as e:
         Lab.from_qupai("sim")
+    assert slept  # a door that restarts is gone for a moment
     assert e.value.code == "UNREACHABLE"
     assert f"https://qupai.example, through the workstation's door at {door_path}" in e.value.message
 
@@ -356,3 +362,34 @@ def test_a_sandbox_lab_still_does_not_hold_a_live_machine(lab: Lab, fake: FakeIn
     with lab.machine("signal-bench") as m:
         assert not m.held
     assert not [s for s in fake.seen if s.method == "POST"]
+
+
+# ── what a direct run's manifest says (2026-12-02) ──────────────────────────────────────────────
+# On a lab workstation, 2026-11-30: every run of a member's scripts on the live bench was recorded as
+# ``kind: rehearsal`` with ``machines: []``: the bench was held by the member's session (``qupai mcp``) and the scripts
+# called its instruments through ``Lab.request``.
+
+
+def test_a_direct_run_says_so_and_names_the_machine_its_calls_worked(
+    platform: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qupai_lab import runs as _runs
+
+    sign_in(tmp_path, monkeypatch, root(platform))
+    access(platform, [SIM])
+    platform.direct_keys.add(KEY)
+    lab = Lab.from_qupai("sim", runs=False)
+    lab.run_folder = _runs.RunFolder(tmp_path / "exp", "20261202-031203-abcd", live=False, direct=True)
+    platform.sessions["bench"] = {"session_id": "s_mcp", "machine": "bench", "client_id": "qupai:t:wang",
+                                  "client_name": "Wang", "purpose": "", "started_at": "2026-12-02T03:00:00.000Z",
+                                  "expires_in_s": 900.0, "max_expires_in_s": 1500.0}
+    platform.holders["bench"] = KEY  # held through qupai mcp, not by the script
+    for _ in range(2):
+        lab.request("POST", "/v1/instruments/tbs1104_usb/read/acquire", {"channel": 1}, unwrap=True)
+    lab.request("POST", "/v1/instruments/dg822_pro_usb/write/set_output", {"channel": 1, "on": True}, unwrap=True)
+    lab.close()
+    manifest = json.loads((lab.run_folder.path / "manifest.json").read_text())
+    assert manifest["kind"] == "direct" and manifest["simulated"] is False
+    assert [(m["machine"], m["kind"], m["held"]) for m in manifest["machines"]] == [("signal-bench", "live", False)]
+    assert len(platform.calls("GET", "/v1/machines")) == 1  # the machine list is asked once
+    assert "| 1 direct |" in (_runs.index_text(tmp_path) or "")  # the index counts it apart from rehearsals

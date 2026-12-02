@@ -72,7 +72,10 @@ def from_response(status: int, body: bytes, content_type: str = "") -> LabError:
             title = str(data.get("title") or "")
             said = data.get("detail")
             message = str(said) if isinstance(said, str) and said else title or text[:300]
-            return LabError(code, message, {"type": kind, "title": title, "source": "gateway"}, status)
+            detail = {"type": kind, "title": title, "source": "gateway"}
+            if isinstance(data.get("forwarded"), bool):  # 503 unavailable: whether the call left the gateway
+                detail["forwarded"] = data["forwarded"]
+            return LabError(code, message, detail, status)
         if isinstance(err, str) and err:
             return LabError(f"HTTP_{status}", err, {}, status)
     return LabError(f"HTTP_{status}", text[:300] or f"HTTP {status}", {}, status)

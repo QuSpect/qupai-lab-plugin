@@ -187,7 +187,11 @@ def test_save_and_table(lab: Lab, tmp_path: Path) -> None:
 
 
 def test_unreachable(tmp_path: Path) -> None:
+    """A connection that never opens is waited out (a restart), 5 minutes at most, and then raised."""
     lab = Lab("http://127.0.0.1:9", "k", script_ref="")
+    slept: list[float] = []
+    lab._sleep = slept.append
     with pytest.raises(LabError) as e:
         lab.machines()
-    assert e.value.code == "UNREACHABLE" and e.value.status == 0
+    assert e.value.code == "UNREACHABLE" and e.value.status == 0 and e.value.detail["sent"] is False
+    assert slept == [2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0, 60.0]

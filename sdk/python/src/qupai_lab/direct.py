@@ -209,8 +209,9 @@ def _where(server: str, unix_socket: str | None) -> str:
 
 def lab_access(server: str, key: str, unix_socket: str | None, opener: Opener, path: Path | None = None) -> dict[str, Any]:
     """``GET /v1/me/lab-access``: ``{labs: [{lab, name, listing, role, via}], ask}`` for the person, from where
-    they are. The platform's ``429`` (and a ``503`` that names a ``Retry-After``) is waited for and the question
-    asked again, as for the lab's own calls (``pace``), said once on stderr."""
+    they are. The platform's ``429``, and a moment it or the way to it is down (a restart: a connection that
+    never opened or broke, a proxy's ``502``–``504``, the gateway's ``503``), is waited for and the question asked
+    again, as for the lab's own calls (``pace``), said once on stderr."""
     where = _where(server, unix_socket)
     tries, waited = 0, 0.0
     while True:
@@ -227,14 +228,28 @@ def lab_access(server: str, key: str, unix_socket: str | None, opener: Opener, p
             retry_after = e.headers.get("Retry-After") if e.headers else None
         except (urllib.error.URLError, OSError) as e:
             reason = getattr(e, "reason", e)
-            raise LabError("UNREACHABLE", f"the platform at {where} is unreachable: {reason}",
-                           {"server": server, "socket": unix_socket}) from e
-        wait = pace.next_wait(status, retry_after, repeatable=True, not_forwarded=False, tries=tries, waited=waited)
-        if status < 400 or wait is None:
+            failed = LabError("UNREACHABLE", f"the platform at {where} is unreachable: {reason}",
+                              {"server": server, "socket": unix_socket})
+            wait = None
+            if pace.never_opened(reason) or pace.broke(reason):
+                wait = pace.next_wait(0, None, repeatable=True, not_forwarded=False, way_down=True, tries=tries,
+                                      waited=waited)
+            if wait is None:
+                raise failed from e
+            if tries == 0:
+                print(f"qupai-lab: {pace.notice(0, str(reason), wait, f'GET {LAB_ACCESS}')}", file=sys.stderr,
+                      flush=True)
+            _sleep(wait)
+            tries, waited = tries + 1, waited + wait
+            continue
+        refusal = from_response(status, raw, content_type) if status >= 400 else None
+        wait = pace.next_wait(status, retry_after, repeatable=True, not_forwarded=False, tries=tries, waited=waited,
+                              way_down=refusal is not None and pace.way_down(status, refusal.code, refusal.detail))
+        if refusal is None or wait is None:
             break
         if tries == 0:
-            said = from_response(status, raw, content_type).message
-            print(f"qupai-lab: {pace.notice(status, said, wait, f'GET {LAB_ACCESS}')}", file=sys.stderr, flush=True)
+            print(f"qupai-lab: {pace.notice(status, refusal.message, wait, f'GET {LAB_ACCESS}')}", file=sys.stderr,
+                  flush=True)
         _sleep(wait)
         tries, waited = tries + 1, waited + wait
     if status == 404:
