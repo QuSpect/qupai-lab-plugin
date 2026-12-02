@@ -291,9 +291,21 @@ for a MokuOS 4.4 Moku); InstruCore 0.27.1 or later takes 4.4's calls. `m.moku()`
   that is neither raises `LabError` `INVALID_URL`). A lab that does not answer reaches the package as a refusal in
   the Moku's envelope, code `LAB_UNREACHABLE`. A machine's and a device's id are letters, digits, `_` and `-`
   (`INVALID_MACHINE`, `INVALID_DEVICE` otherwise).
-- **Not through the lab:** streaming (`start_streaming`, `get_stream_data`, `stream_to_file`) runs the
-  manufacturer's `mokucli` against the device itself. `import moku` warns that it cannot find `mokucli`; nothing
-  above needs it.
+- **Streams, through the lab too** (InstruCore's Moku plugin 1.7.0 on). `start_streaming`, `get_stream_status` and
+  `stop_streaming` are calls like any other. `get_stream_data` and `stream_to_file` run Liquid Instruments' `mokucli`
+  on this computer against the address the package gives it, which is the stand-in: mokucli reads
+  `GET /api/v2/render` (the device's render graph) and then `POST /api/v2/get_chunk`, and the stand-in passes both on
+  and their answers back as they came (a chunk's bytes, an empty chunk, and a refusal with its own status, so that
+  mokucli stops rather than writing it into its file). So a script streams unchanged, at the device or here.
+  - **This computer needs `mokucli`** (at least 4.0.1): the package's `start_streaming` runs `mokucli --version`
+    first and refuses without it, and `import moku` warns when it cannot find it. A QuPai lab workstation has it;
+    anywhere else, install it from Liquid Instruments' utilities page, or set `MOKU_CLI_PATH`.
+  - **A stream is read only in the hold that started it,** and ends with the hold (the lab stops it when the block
+    ends or the package hands the Moku back). A chunk is read once.
+  - **The rate:** every chunk crosses the network between here and the lab PC, which sets the rate a stream keeps up
+    with. Low and moderate rates fit; a Moku's full rate (a Moku:Pro streams up to 10 MSa/s on its own Ethernet)
+    needs the script at the lab PC, with `Lab(url, key)` there.
+  - A lab whose Moku plugin is older than 1.7.0 refuses these calls (`NOT_OFFERED`, in the package's exception).
 - The package's other arguments keep their defaults and may be given beside: `SpectrumAnalyzer(**m.moku("moku"),
   read_timeout=60)`. The lab needs an InstruCore that offers `/v1/moku/<machine>/<device>`; an older one answers `404`, which
   the package reports as "Method not found".
