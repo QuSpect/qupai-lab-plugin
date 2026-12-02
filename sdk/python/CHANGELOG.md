@@ -1,5 +1,15 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## Unreleased
+
+- **A Moku's streams go through the lab** (InstruCore's Moku plugin 1.7.0, instrucore-plugin-moku#3). The README
+  no longer says streaming bypasses it: the package's `get_stream_data` and `stream_to_file` run `mokucli` against
+  the stand-in's address, mokucli reads `GET /api/v2/render` and `POST /api/v2/get_chunk`, and the stand-in, which
+  passes every `/api/…` call on, passes both on and their answers back as they came. It says what this computer
+  needs (`mokucli`, at least 4.0.1), that a stream is read only in the hold that started it, and the rate through the
+  network. No code changes: a test now shows the stand-in passing a chunk's bytes, an empty chunk, the render graph
+  and a refusal's own status back unchanged.
+
 ## 0.6.4
 
 On a lab workstation, 2026-12-01, the platform was updated while a member's scripts worked the Magnetic bench. The

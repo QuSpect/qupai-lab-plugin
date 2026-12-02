@@ -115,6 +115,46 @@ def test_the_stand_in_passes_calls_on_with_the_labs_key(lab: Lab, fake: FakeInst
         assert fake.seen[-1] is seen
 
 
+def _raw(address: str, method: str, path: str, body: bytes | None = None) -> tuple[int, str, bytes]:
+    req = urllib.request.Request(f"http://{address}{path}", data=body, method=method,
+                                 headers={"Content-Type": "application/json"} if body is not None else {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.headers.get("Content-Type", ""), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type", ""), e.read()
+
+
+def test_the_stand_in_passes_a_streams_data_on_as_it_came(lab: Lab, fake: FakeInstruCore) -> None:
+    """A stream's data (InstruCore's Moku plugin 1.7.0): mokucli, which the package's get_stream_data and
+    stream_to_file run against the stand-in's address, reads GET /api/v2/render and then POST /api/v2/get_chunk, and
+    the package's own get_chunk posts the same. The stand-in passes both on and their answers back as they came: a
+    chunk's bytes, an empty chunk, the render graph, and a refusal with its own status (mokucli stops at any status but
+    200, and writes a 200's body into its file)."""
+    route = "/v1/moku/signal-bench-sim-1/moku_go/api/v2"
+    chunk = b"LI4" + bytes(range(256)) * 16
+    graph = {"logger1": {"sinks": ["logformat1"], "_running": True}, "logformat1": {"sinks": ["logsink1"]},
+             "logsink1": {"_chunks": {}}}
+    refusal = {"success": False, "data": None, "code": "FORBIDDEN", "messages": ["the stream logsink3 was not started"],
+               "error": "the stream logsink3 was not started"}
+    fake.respond("GET", f"{route}/render", 200, graph)
+    fake.respond("POST", f"{route}/get_chunk", 200, chunk, content_type="application/octet-stream")
+    fake.respond("POST", f"{route}/get_chunk", 200, b"", content_type="application/octet-stream")
+    fake.respond("POST", f"{route}/get_chunk", 403, refusal)
+    ask = json.dumps({"stream_id": {"logsink1": {"topic": "logformat1"}}}).encode()
+    with lab.machine("signal-bench-sim") as m:
+        ip = m.moku("moku_go")["ip"]
+        status, ctype, body = _raw(ip, "GET", "/api/v2/render")
+        assert (status, json.loads(body)) == (200, graph) and ctype.startswith("application/json")
+        assert _raw(ip, "POST", "/api/v2/get_chunk", ask) == (200, "application/octet-stream", chunk)
+        assert _raw(ip, "POST", "/api/v2/get_chunk", ask) == (200, "application/octet-stream", b"")
+        status, ctype, body = _raw(ip, "POST", "/api/v2/get_chunk", ask)
+        assert status == 403 and json.loads(body) == refusal
+        sent = [s for s in fake.seen if s.path == f"{route}/get_chunk"]
+        assert len(sent) == 3 and all(s.body == json.loads(ask) for s in sent)
+        assert all(s.headers["Authorization"] == "Bearer qpk_test" for s in sent)
+
+
 def test_a_lab_that_does_not_answer_is_said_in_the_mokus_envelope(lab: Lab, fake: FakeInstruCore) -> None:
     with lab.machine("signal-bench-sim") as m:
         ip = m.moku("moku_go")["ip"]
