@@ -66,6 +66,37 @@ workstation's own credential, which no seat can read, so a grant to the workstat
 nowhere else; your key on another machine carries no such grant. `m.moku()`'s calls take the same way.
 `Lab(url, key, unix_socket=…)` sends a `Lab`'s requests through any such socket.
 
+## Look first
+
+Before a script changes anything, look at the lab. Both commands only read: they hold nothing.
+
+1. **Its machines:** `qupai-lab machines` (with `--lab magnetic` outside QuPai): each machine, whether it is free or
+   who holds it, and its instruments by role.
+2. **What a machine can do:** `qupai-lab describe <machine>`: each instrument's ops with their arguments, units,
+   ranges and doc, its limits, notes and facts, its health, who holds the machine, and the ops refused to you. It is
+   the machine's index, as the lab's MCP `describe` gives it; `--instrument <id>` gives one instrument's whole
+   reference (each op's schema, its capabilities, and the steps it needs before it is operated, when it has some),
+   `--full` the machine's whole reference, `--json` the reference as the lab returned it.
+
+   ```
+   $ qupai-lab describe signal-bench
+   Machine signal-bench (bench) · Signal bench · live
+     session: free
+   …
+   dg822_pro_usb  function_generator@1  rigol.dg822_pro  [online]
+     notes: Two-channel generator. CH1 feeds the scope's CH1.
+     read  get_waveform(channel: integer in [1]) — The channel's waveform.
+     write set_waveform(channel: integer in [1], shape: sine|square, frequency_hz: number Hz, amplitude_v: number Vpp [0..2], offset_v: number V = 0.0) — Sets a channel's waveform.
+     limits (rig): channel in [1]; amplitude_v [0..5]
+     limits (agent): amplitude_v [0..2]
+   ```
+
+   From Python, `lab.describe("signal-bench")` answers the same as a dict, `lab.describe(instrument="dg822_pro_usb")`
+   an instrument's, `full=True` a machine's whole reference. Its `sha256` covers the static part, so a script can
+   tell when what it read before has changed.
+3. **Then a script** works the machine in a `with lab.machine(...)` block (below), inside those limits: the lab
+   refuses anything outside them, and the block gives the machine back at its end, an error included.
+
 ## A script
 
 ```python

@@ -26,6 +26,7 @@ from qupai_lab import direct as _direct
 from qupai_lab import changes as _changes
 from qupai_lab.moku_forward import Forwarder
 from qupai_lab import runs as _runs
+from qupai_lab import reference as _reference
 from qupai_lab.errors import LabError, RunSessionEnded, from_response
 from qupai_lab.record import Recorder, dumps, ensure_parent, now_iso
 
@@ -663,6 +664,34 @@ class Lab:
         machine for the block, as the person's own session; one they already held when the block began stays
         held at its end."""
         return Machine(self, machine_id, purpose=purpose, wait_s=wait_s)
+
+    def describe(self, machine: str | None = None, instrument: str | None = None, full: bool = False) -> dict[str, Any]:
+        """What a machine or an instrument can do, what limits it and how it is now: InstruCore's reference document
+        (``mhs-reference/0``), as its MCP ``describe`` tool gives it. Give exactly one of ``machine`` (its public or
+        internal id) or ``instrument`` (its id).
+
+        A machine's is its index unless ``full``: each instrument's ops (doc, args), limits, notes and facts, health
+        and the session, and of ``access`` only the ops refused to you (``refused``). Each op's JSON Schemas and an
+        instrument's capabilities, limit views and execution contract are left out (``held_back`` names them;
+        ``before_operating`` says when an instrument's steps must be read first): ``describe(instrument=…)`` gives
+        them. An instrument's is whole. A read: it needs no session and holds nothing. ``sha256`` covers the static
+        part, so a script can tell when what it read before has changed."""
+        if (machine is None) == (instrument is None):
+            names = [m["id"] for m in self.machines()]
+            raise LabError("INVALID_ARGS",
+                           f"give exactly one of machine or instrument (machines here: {', '.join(names) or 'none'})",
+                           {"machines": names})
+        if instrument is not None:
+            return self.request("GET", f"/v1/instruments/{_seg(instrument)}/reference")
+        try:
+            ref = self.request("GET", f"/v1/machines/{_seg(machine)}/reference")
+        except LabError as e:
+            if e.code != "NOT_FOUND":
+                raise
+            names = [m["id"] for m in self.machines()]
+            raise LabError("NOT_FOUND", f"{e.message} (machines here: {', '.join(names) or 'none'})",
+                           {**e.detail, "machines": names}, e.status) from None
+        return ref if full else _reference.machine_index(ref)
 
     # ---- files ----
 

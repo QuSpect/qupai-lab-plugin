@@ -1,5 +1,6 @@
 """``qupai-lab machines``: the lab's machines, the check that this sandbox (or PC) reaches its lab; with ``--lab``,
 a lab worked directly with the person's own qupai sign-in (``Lab.from_qupai``).
+``qupai-lab describe``: what a machine or an instrument can do, what limits it and how it is now (``Lab.describe``).
 ``qupai-lab run``: a live run's script, as QuPai starts it after the member approved the run (``runner``).
 ``qupai-lab index``: ``experiments/INDEX.md`` from the runs' manifests (``runs``)."""
 
@@ -11,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from qupai_lab import __version__, config, direct, runner, runs
+from qupai_lab import __version__, config, direct, reference, runner, runs
 from qupai_lab.errors import LabError
 from qupai_lab.lab import Lab, listed
 
@@ -55,6 +56,22 @@ def _print_machines(lab: Lab, as_json: bool) -> None:
         print("  ".join(cell.ljust(w) for cell, w in zip(r[:3], widths)) + "  " + r[3])
 
 
+def _lab(lab_id: str | None) -> Lab:
+    """The lab a command speaks to: ``--lab``'s, worked directly with the person's qupai sign-in, else this
+    sandbox's (or PC's) ``QUPAI_LAB_URL`` and ``QUPAI_LAB_KEY``. No run folder and no record: a command is not a
+    script."""
+    if lab_id:
+        found = direct.route(lab_id)
+        return Lab(found.url, found.key, script_ref="", unix_socket=found.socket)
+    url, key = config.settings()
+    return Lab(url, key, script_ref="")
+
+
+def _print_reference(lab: Lab, machine: str | None, instrument: str | None, full: bool, as_json: bool) -> None:
+    ref = lab.describe(machine, instrument, full=full)
+    print(json.dumps(ref, indent=2, ensure_ascii=False) if as_json else reference.text(ref))
+
+
 def _experiments_folder(given: str | None) -> Path | None:
     if given:
         return Path(given)
@@ -92,6 +109,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="print JSON")
     p.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (magnetic), with your qupai "
                    "sign-in")
+    d = sub.add_parser(
+        "describe",
+        help="what a machine or an instrument can do, what limits it and how it is now",
+        description="Prints a machine's reference from the lab (InstruCore's mhs-reference/0), as the lab's MCP "
+        "describe gives it: each instrument's ops with their arguments, units, limits and doc, the limits, notes and "
+        "facts, health, who holds the machine, and the ops refused to you. A machine's is its index; --full gives its "
+        "whole reference, --instrument ID an instrument's whole reference (each op's schema, its capabilities, the "
+        "steps it needs). A read: it holds nothing. Look here before a script changes anything.",
+    )
+    d.add_argument("machine", nargs="?", metavar="MACHINE", help="the machine, as qupai-lab machines lists it")
+    d.add_argument("--instrument", metavar="ID", help="an instrument instead of a machine")
+    d.add_argument("--full", action="store_true", help="a machine's whole reference, not its index")
+    d.add_argument("--json", action="store_true", help="print the reference as JSON, as the lab returned it")
+    d.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (magnetic), with your qupai "
+                   "sign-in")
     r = sub.add_parser(
         "run",
         help="run a live run's script (QuPai starts it once the member approved the run)",
@@ -118,17 +150,15 @@ def main(argv: list[str] | None = None) -> int:
         return _index(args.folder)
     if args.command == "run":
         return runner.run(args.key_file, args.commit, args.experiment, args.machine)
-    if args.command != "machines":
+    if args.command not in ("machines", "describe"):
         parser.print_help(sys.stderr)
         return 2
     try:
-        if args.lab:
-            found = direct.route(args.lab)
-            lab = Lab(found.url, found.key, script_ref="", unix_socket=found.socket)
+        lab = _lab(args.lab)
+        if args.command == "machines":
+            _print_machines(lab, args.json)
         else:
-            url, key = config.settings()
-            lab = Lab(url, key, script_ref="")
-        _print_machines(lab, args.json)
+            _print_reference(lab, args.machine, args.instrument, args.full, args.json)
     except LabError as e:
         print(f"qupai-lab: {e}", file=sys.stderr)
         return 1

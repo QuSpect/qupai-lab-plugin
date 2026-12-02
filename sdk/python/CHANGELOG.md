@@ -1,5 +1,24 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## 0.7.0
+
+Agents with a shell (Codex, Claude Code on a lab workstation) work a lab through this SDK alone, without the lab's MCP
+tools (the owner, 2026-12-02). What they still needed MCP for was looking at what a machine can do.
+
+- **`Lab.describe(machine=None, instrument=None, full=False)`**: a machine's or an instrument's reference
+  (InstruCore's `mhs-reference/0`) from `GET /v1/machines/<id>/reference` or `/v1/instruments/<id>/reference`, as the
+  lab's MCP `describe` gives it. A machine's is its index unless `full`: each instrument's ops (doc, args), limits,
+  notes and facts, health and the session, and of `access` the ops refused to the caller; each op's JSON Schemas and
+  an instrument's capabilities, limit views and execution contract are left out, named in `held_back`, and
+  `before_operating` says when an instrument's steps must be read first. Give exactly one of machine or instrument
+  (`INVALID_ARGS` names the machines); an unknown machine's `NOT_FOUND` names them too. A read: no session, nothing
+  held; it works wherever the SDK reaches a lab (`from_env`, `from_qupai` through the gateway, a workstation's door,
+  `Lab(url, key)`).
+- **`qupai-lab describe <machine>`**, `--instrument <id>`, `--full`, `--json`, `--lab`: the same as short lines,
+  each op as `read|write op(arg: type unit [min..max] = default) — doc`, where the range is the one that applies to
+  the caller (`access.tier`), then the limits, the ops denied and those refused to the caller.
+- Nothing else changes: every existing call, its arguments and its answers are as in 0.6.4.
+
 ## 0.6.4
 
 On a lab workstation, 2026-12-01, the platform was updated while a member's scripts worked the Magnetic bench. The
