@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import TracebackType
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from qupai_lab import __version__, config, metric, pace, stop
 from qupai_lab import direct as _direct
@@ -218,6 +218,10 @@ class Lab:
         self._clock: Callable[[], float] = time.monotonic  # how long a wait has lasted (tests give their own)
         self._writes: list[_changes.Write] = []
         self._machines_used: list[str] = []
+        # Instruments called through ``request`` whose machine the run's manifest has (``_noted``), and the lab's
+        # machine list that says which machine each is on (asked once).
+        self._instruments_noted: set[str] = set()
+        self._listing: dict[str, Any] | None = None
         # Devices worked with a manufacturer's own SDK (``Machine.moku``): its calls go to the lab, not through here.
         self._official_used: list[dict[str, Any]] = []
         # Inside a live run (``qupai-lab run``): its id, and the live machine ``machine()`` holds for it.
@@ -273,7 +277,7 @@ class Lab:
             experiment = script.parent if script is not None else Path.cwd()
             run_id, _ = config.run()
             folder = _runs.RunFolder(experiment, run_id or _runs.new_id(), live=bool(run_id), script=script,
-                                     argv=sys.argv[1:], lab_url=url)
+                                     argv=sys.argv[1:], lab_url=url, direct=direct)
         return cls(url, key, record=record, run_folder=folder, unix_socket=unix_socket, direct=direct)
 
     # ---- where a run's files go ----
@@ -471,7 +475,8 @@ class Lab:
         except (urllib.error.URLError, OSError) as e:
             reason = getattr(e, "reason", e)
             door = f", through the workstation's door at {self.unix_socket}," if self.unix_socket else ""
-            raise LabError("UNREACHABLE", f"the lab at {self.url}{door} is unreachable: {reason}") from e
+            how = {"sent": False} if pace.never_opened(reason) else {"broke": True} if pace.broke(reason) else {}
+            raise LabError("UNREACHABLE", f"the lab at {self.url}{door} is unreachable: {reason}", how) from e
         if status >= 400:
             err = from_response(status, raw, headers.get("Content-Type", "") if headers else "")
             err._headers = headers  # type: ignore[attr-defined]
@@ -495,19 +500,48 @@ class Lab:
     ) -> Any:
         """Calls a route of the lab (``/v1/…``) and answers its JSON; a refusal raises ``LabError``.
 
-        The platform's ``429`` (and a ``503`` that names a ``Retry-After``) waits for ``Retry-After`` (2 s doubling
-        without one; 60 s at most each time, 5 minutes in all) and asks again, said once on stderr, for a call that
-        may be sent again (a read, the machine list, a session's start, renewal and end). A write is asked again only
-        after the gateway's own ``429``, which it answers before the call reaches the lab (``pace``). Each call is
+        The platform's ``429``, and a moment the way to the lab is down (a restart), wait for ``Retry-After`` (2 s
+        doubling without one; 60 s at most each time, 5 minutes in all) and ask again, said once on stderr, for a
+        call that may be sent again (a read, the machine list, a session's start, renewal and end). A write is asked
+        again only when it cannot have reached the lab: the gateway's own ``429``, its ``503`` that says it could not
+        connect, a connection that never opened (``pace``). Each call is
         one line of the record; ``note`` adds fields to it. ``unwrap``: answer an op call's ``result``. An
         instrument's op call (``/v1/instruments/<id>/read|write|check/<op>``) counts in the run's ``calls``, a refused
-        one too, as ``Instrument``'s calls do."""
+        one too, as ``Instrument``'s calls do, and the run's manifest notes the instrument's machine (``_noted``)."""
         if not (record and _OP_CALL.fullmatch(path)):
             return self._request(method, path, body, note=note, record=record, unwrap=unwrap).data
         try:
             return self._request(method, path, body, note=note, record=record, unwrap=unwrap).data
         finally:
             self._called()
+            self._noted(path)
+
+    def _noted(self, path: str) -> None:
+        """An op call through ``request`` on an instrument: the run's manifest notes the instrument's machine once,
+        as the lab lists it, not held by the script (``held`` false), unless a block of the script holds it and
+        noted it already. A script whose machine is held by a session of the person's (``qupai mcp``) and that
+        calls ``request`` was recorded with no machine at all. The lab's machine list is asked once, unrecorded and
+        without waiting; while it cannot be had, nothing is noted."""
+        if self.run_folder is None:
+            return
+        instrument = unquote(path.split("?", 1)[0].split("/")[3])
+        if instrument in self._instruments_noted:
+            return
+        if self._listing is None:
+            try:
+                self._listing = self._request("GET", "/v1/machines", record=False, retry=False).data
+            except LabError:
+                return
+        self._instruments_noted.add(instrument)
+        for m in (self._listing or {}).get("machines") or []:
+            if isinstance(m, dict) and instrument in roles_of(m).values():
+                public = m.get("public_id") or m.get("id")
+                if public in self._machines_used or any(
+                        x.get("machine") == public for x in (self.run_folder.manifest or {}).get("machines") or []):
+                    return
+                self.run_folder.held(requested=str(public), machine=public, kind=m.get("kind"), session=None,
+                                     held=False)
+                return
 
     def _line(self, method: str, path: str, body: Any, note: dict[str, Any] | None = None) -> dict[str, Any]:
         return {"time": now_iso(), "method": method, "path": path, **(note or {}), "args": body}
@@ -569,16 +603,17 @@ class Lab:
         the waits (``rate_limited``)."""
         header = headers.get("Retry-After") if headers else None
         repeatable = _repeatable(method, path)
-        wait = pace.next_wait(e.status, header, repeatable=repeatable,
-                              not_forwarded=e.status == 429 and pace.from_gateway(e.detail), tries=tries, waited=waited)
+        down = pace.way_down(e.status, e.code, e.detail)
+        wait = pace.next_wait(e.status, header, repeatable=repeatable, not_forwarded=pace.not_sent(e.status, e.detail),
+                              way_down=down, tries=tries, waited=waited)
         what = f"{method} {path}"
+        refusal = f"{e.status} {e.code}" if e.status else e.code
         if wait is None:
             if tries:
-                _say(f"the platform still refuses {what} after {pace.span(waited)} of waiting ({e.status} {e.code}); "
-                     "giving up")
-            elif e.status in (429, 503) and not repeatable:
-                _say(f"{what} was refused ({e.status} {e.code}) and is not sent again: a write that may have reached "
-                     "the lab is never sent twice")
+                _say(f"the platform still refuses {what} after {pace.span(waited)} of waiting ({refusal}); giving up")
+            elif (e.status in (429, 503) or down) and not repeatable:
+                _say(f"{what} was refused ({refusal}) and is not sent again: a write that may have reached the lab is "
+                     "never sent twice")
             return None
         if tries == 0:
             _say(pace.notice(e.status, e.message, wait, what))

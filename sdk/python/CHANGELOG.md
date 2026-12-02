@@ -1,5 +1,38 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## 0.6.4
+
+On a lab workstation, 2026-12-01, the platform was updated while a member's scripts worked the Magnetic bench. The
+gateway answered some calls `503` ("UNAVAILABLE: The service is unreachable; retry shortly", no `Retry-After`) for a
+few seconds at a time. The scripts raised, and two hour-long runs stopped half way and were measured again. The
+member's agent then wrote its own retry around every call. Every one of those runs' manifests said
+`kind: rehearsal` and `machines: []`, though each worked the live bench.
+
+- **A restart is waited out.** A call that never reached the lab is sent again whatever it is, a write included:
+  - the gateway's `503` `unavailable` with `forwarded: false` (qupai-gateway, 2026-12-02: it could not connect to the
+    lab);
+  - a connection the SDK could not open (refused, the door's socket gone, no route, a name that does not resolve).
+
+  A call that may be sent again (a GET, a `read` or `check` op, a session's start, renewal and end) is also sent
+  again when the way to the lab broke after it may have left: the gateway's `503` `unavailable` with or without
+  `Retry-After`, a proxy's `502`, `503` or `504` (a page that is neither InstruCore's nor the gateway's, such as the
+  workstation door's), or a connection that broke before the answer. Before, it was sent again only after a `503`
+  that named a `Retry-After`. The waits, their bounds (5 minutes in all per call) and what is said on stderr are
+  0.6.2's; a connection that never opened is said as "the platform could not be reached". A write that may have
+  reached the lab is still never sent twice. InstruCore's own `502`–`504` (`DEVICE_ERROR`, `DEVICE_OFFLINE`,
+  `DEVICE_TIMEOUT`) and a call that timed out still raise at once.
+- `Lab.from_qupai`'s first question (`GET /v1/me/lab-access`) waits out a restart the same way. It raised at once
+  when the platform could not be reached; now it says so once and waits, 5 minutes at most.
+- The gateway's problem document's `forwarded` member is kept in `LabError.detail`; a connection that failed says
+  `sent: false` (never opened) or `broke: true` in its `UNREACHABLE` error's `detail`.
+- **A direct run says so.** A run of `Lab.from_qupai` (a lab workstation, or anywhere with a grant) is
+  `kind: direct`, not `rehearsal`; `experiments/INDEX.md` counts direct runs apart.
+- **A raw call's machine is in the manifest.** `lab.request` on an instrument's op notes the instrument's machine in
+  the manifest's `machines` once, as the lab lists it, with `held: false`. It asks the lab's machine list once per
+  script, unrecorded, and never waits for it. A machine a block of the script holds is not noted twice.
+- `simulated` is judged from every machine the run worked, held or not. A run that worked a live machine it did not
+  hold was `simulated: null` when it held nothing, or `true` beside a simulated copy; it is now `false`.
+
 ## 0.6.3
 
 On a lab workstation, 2026-11-27 to 2026-11-29, a member's scripts worked the bench for three days through

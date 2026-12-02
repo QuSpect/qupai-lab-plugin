@@ -1,8 +1,11 @@
 """A run's folder and its manifest, and the experiments' index.
 
 Every execution of an experiment's script through ``Lab.from_env()`` has a folder of its own,
-``<experiment>/runs/<id>/``: a live run's id is its job (``QUPAI_LAB_RUN``), a rehearsal's the UTC time it started
-and four random hex digits (``20261122-021116-a3f9``), so the folders sort by time. Relative paths given to
+``<experiment>/runs/<id>/``: a live run's id is its job (``QUPAI_LAB_RUN``), any other's the UTC time it started
+and four random hex digits (``20261122-021116-a3f9``), so the folders sort by time. Its ``kind`` says how it ran:
+``live``, a confirmed run of the platform's; ``direct``, a person's own script on a lab they work directly
+(``Lab.from_qupai``: a lab workstation, or anywhere with a grant); ``rehearsal``, a script in a project's sandbox
+without a run. Relative paths given to
 ``record``, ``Lab.save``, ``Lab.table`` and ``Lab.changes`` are inside it; the experiment's own folder keeps only
 what a person writes (``README.md``, ``run.py``, ``analysis.py``, ``inputs/``) and the latest rehearsal's
 ``changes.json``, which a live run's card reads.
@@ -12,7 +15,9 @@ script and its git blob, its arguments, the commit and whether the experiment di
 ``inputs/`` with its blob), where (each machine held, its kind and session), when, how it ended (``status``:
 ``running``, ``ended``, ``failed``, ``stopped``; a live run's ``exit_code``), its calls, the files it left, and the
 versions; ``official_sdk``, each device it worked with a manufacturer's own SDK (``Machine.moku``), whose calls the
-lab records. ``simulated`` is true when every machine it held was a simulated copy.
+lab records. ``simulated`` is true when every machine it worked was a simulated copy: held by a block, or worked
+without being held (``held`` false: a live machine the member or the conversation holds, or the machine of an
+instrument the script called through ``Lab.request``).
 
 ``experiments/INDEX.md`` lists every experiment and its runs from their manifests (``write_index``); a rehearsal
 writes it as it ends, ``qupai-lab run`` after a live run, ``qupai-lab index`` on demand.
@@ -149,10 +154,11 @@ class RunFolder:
     """``<experiment>/runs/<id>/`` and its manifest, made at the first call or output (``ensure``)."""
 
     def __init__(self, experiment: Path, run_id: str, *, live: bool, script: Path | None = None,
-                 argv: list[str] | None = None, lab_url: str = "") -> None:
+                 argv: list[str] | None = None, lab_url: str = "", direct: bool = False) -> None:
         self.experiment = experiment
         self.id = run_id
         self.live = live
+        self.direct = direct and not live
         self.path = experiment / RUNS / run_id
         self.script = script
         self.argv = list(argv or [])
@@ -197,7 +203,7 @@ class RunFolder:
                 pass
         return {
             "run": self.id,
-            "kind": "live" if self.live else "rehearsal",
+            "kind": "live" if self.live else "direct" if self.direct else "rehearsal",
             "simulated": None,
             "experiment": experiment,
             "script": script,
@@ -226,13 +232,14 @@ class RunFolder:
 
     def held(self, *, requested: str, machine: str | None, kind: str | None, session: str | None,
              held: bool) -> int:
-        """A machine the script used: held (a session it started) or not (a live machine someone else holds)."""
+        """A machine the script used: held (a session it started) or not (a live machine someone else holds, or the
+        machine of an instrument it called through ``Lab.request``)."""
         self.ensure()
         assert self.manifest is not None
         machines = self.manifest["machines"]
         machines.append({"requested": requested, "machine": machine, "kind": kind, "session": session,
                          "held": held, "held_at": now_iso() if held else None, "released_at": None})
-        kinds = [m["kind"] for m in machines if m["held"]]
+        kinds = [m["kind"] for m in machines]
         self.manifest["simulated"] = all(k != "live" for k in kinds) if kinds else None
         self.save()
         return len(machines) - 1
@@ -439,15 +446,18 @@ def index_text(experiments: Path) -> str | None:
     if not folders:
         return None
     about = ("Written by `qupai-lab index` from each run's `manifest.json`; an edit here is replaced. A rehearsal runs "
-             "on simulated copies, a live run on the machine; `*` after a commit: the experiment differed from it.")
+             "on simulated copies, a live run on the machine, a direct run is a person's own on a lab they work "
+             "directly; `*` after a commit: the experiment differed from it.")
     head = ["# Experiments", "", about, "", "| Date | Experiment | Runs | Last run |", "|---|---|---|---|"]
     body: list[str] = []
     for folder in folders:
         runs, bare = _manifests(folder), _unrecorded(folder)
         live = sum(1 for m in runs if m.get("kind") == "live")
+        own = sum(1 for m in runs if m.get("kind") == "direct")
+        rehearsals = len(runs) - live - own
         counts = " · ".join(x for x in (f"{live} live" if live else "",
-                                         f"{len(runs) - live} rehearsal{'s' if len(runs) - live != 1 else ''}"
-                                         if len(runs) - live else "",
+                                         f"{own} direct" if own else "",
+                                         f"{rehearsals} rehearsal{'s' if rehearsals != 1 else ''}" if rehearsals else "",
                                          f"{len(bare)} without a manifest" if bare else "") if x) or "none"
         last = runs[0] if runs else None
         last_text = f"{_when(last.get('started_at'))} {last.get('kind')}, {_status(last)}" if last else ""
