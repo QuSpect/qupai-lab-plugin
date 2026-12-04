@@ -1,5 +1,25 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## 0.8.0
+
+On a lab workstation, 2026-12-04, a member's script that held the Magnetic bench hung while it stopped and kept the
+bench held. The member's agent ended the session with the lab's MCP `end_session`. A workstation that works a lab
+through this SDK alone (0.7.0) had no way to do that: `Machine.release()` ends only the hold of its own block.
+
+- **`Lab.release(machine, *, reason="")`** ends your own session on a machine (public or internal id), as the lab's
+  MCP `end_session` does: `POST /v1/machines/<id>/sessions/end` with the reason `qupai-lab release[: reason]` (256
+  characters at most). It looks first: a free machine answers None (said on stderr), and a session that is not the
+  caller's account's (the machine reference's `session.mine`, InstruCore 0.2.0 on) is refused with `NOT_YOURS`,
+  naming the holder as the lab may, without asking the lab to end it, also for the lab's admin. An unknown machine's
+  `NOT_FOUND` names the machines, as `describe`'s does. A session that ended before the end was asked answers None.
+  It answers the lab's record of the ended session (`restores`, `restore`). In a script's record only the end is a
+  line, not the looks.
+- **`qupai-lab release <machine>`**, `--reason`, `--json`, `--lab`: the same from a shell; it says whether the lab
+  put the settings back and whether they matched, or that they stay as they are, and that a run whose session it
+  was stops. Exit 0 when the session ended or there was none, 1 when refused.
+- The README says when to use it: a detached run that was killed or does not end after SIGTERM.
+- Nothing else changes: every existing call, its arguments and its answers are as in 0.7.0.
+
 ## 0.7.0
 
 Agents with a shell (Codex, Claude Code on a lab workstation) work a lab through this SDK alone, without the lab's MCP

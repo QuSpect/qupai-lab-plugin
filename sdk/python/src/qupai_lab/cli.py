@@ -1,6 +1,7 @@
 """``qupai-lab machines``: the lab's machines, the check that this sandbox (or PC) reaches its lab; with ``--lab``,
 a lab worked directly with the person's own qupai sign-in (``Lab.from_qupai``).
 ``qupai-lab describe``: what a machine or an instrument can do, what limits it and how it is now (``Lab.describe``).
+``qupai-lab release``: ends your own session on a machine, one a killed or stuck script left held (``Lab.release``).
 ``qupai-lab run``: a live run's script, as QuPai starts it after the member approved the run (``runner``).
 ``qupai-lab index``: ``experiments/INDEX.md`` from the runs' manifests (``runs``)."""
 
@@ -14,7 +15,7 @@ from typing import Any
 
 from qupai_lab import __version__, config, direct, reference, runner, runs
 from qupai_lab.errors import LabError
-from qupai_lab.lab import Lab, listed
+from qupai_lab.lab import Lab, _parse_time, _utc, listed
 
 
 def _instruments(roles: dict[str, str]) -> str:
@@ -72,6 +73,40 @@ def _print_reference(lab: Lab, machine: str | None, instrument: str | None, full
     print(json.dumps(ref, indent=2, ensure_ascii=False) if as_json else reference.text(ref))
 
 
+def released_text(machine: str, ended: dict[str, Any]) -> str:
+    """What ``qupai-lab release`` says of the session it ended, from the lab's record of it."""
+    since = _parse_time(ended.get("started_at"))
+    purpose = str(ended.get("purpose") or "").strip()
+    parts = [f"held since {_utc(since)}"] if since else []
+    parts += [f"run {ended['run']}"] if ended.get("run") else []
+    parts += [f"purpose: {purpose}"] if purpose else []
+    lines = [f"Ended your session on {machine}" + (f" ({', '.join(parts)})" if parts else "") + "."]
+    report = ended.get("restore") if isinstance(ended.get("restore"), dict) else {}
+    if ended.get("restores"):
+        differ, failed = len(report.get("differences") or []), len(report.get("errors") or [])
+        if report.get("ok", True) and not differ and not failed:
+            lines.append("The lab put its settings back and read them back: they match.")
+        else:
+            wrong = [f"{differ} setting{'s differ' if differ != 1 else ' differs'} when read back"] if differ else []
+            wrong += [f"{failed} step{'s' if failed != 1 else ''} failed"] if failed else []
+            lines.append(f"The lab put its settings back, but {' and '.join(wrong) or 'it did not say they match'}: "
+                         "look at the machine (qupai-lab describe) before the next run.")
+    else:
+        lines.append("Its settings stay as they are; the lab records them.")
+    if ended.get("run"):
+        lines.append(f"It was run {ended['run']}'s session: that run stops at its next call.")
+    return "\n".join(lines)
+
+
+def _release(lab: Lab, machine: str, reason: str, as_json: bool) -> None:
+    ended = lab.release(machine, reason=reason)
+    if as_json:
+        print(json.dumps({"machine": machine, "ended": ended is not None, "session": ended}, indent=2,
+                         ensure_ascii=False))
+    elif ended is not None:
+        print(released_text(machine, ended))
+
+
 def _experiments_folder(given: str | None) -> Path | None:
     if given:
         return Path(given)
@@ -124,6 +159,21 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--json", action="store_true", help="print the reference as JSON, as the lab returned it")
     d.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (magnetic), with your qupai "
                    "sign-in")
+    e = sub.add_parser(
+        "release",
+        help="end your own session on a machine: one a killed or stuck script left held",
+        description="Ends your own session on MACHINE, as the lab's MCP end_session does: one a script left held "
+        "when it was killed or hangs, or one started in a conversation. Stop the script that holds it first "
+        "(SIGTERM): ending its session under it stops it at its next call. A session that restores (a simulated "
+        "copy's) puts its settings back and reads them back; a live machine's settings otherwise stay as they are "
+        "and the lab records them. Another's session is refused: only its holder ends it, or the lab's admin from "
+        "the bench's page. A machine that is free is not an error.",
+    )
+    e.add_argument("machine", metavar="MACHINE", help="the machine, as qupai-lab machines lists it")
+    e.add_argument("--reason", default="", help="why, for the lab's record of the session")
+    e.add_argument("--json", action="store_true", help="print the lab's record of the ended session as JSON")
+    e.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (magnetic), with your qupai "
+                   "sign-in")
     r = sub.add_parser(
         "run",
         help="run a live run's script (QuPai starts it once the member approved the run)",
@@ -150,13 +200,15 @@ def main(argv: list[str] | None = None) -> int:
         return _index(args.folder)
     if args.command == "run":
         return runner.run(args.key_file, args.commit, args.experiment, args.machine)
-    if args.command not in ("machines", "describe"):
+    if args.command not in ("machines", "describe", "release"):
         parser.print_help(sys.stderr)
         return 2
     try:
         lab = _lab(args.lab)
         if args.command == "machines":
             _print_machines(lab, args.json)
+        elif args.command == "release":
+            _release(lab, args.machine, args.reason, args.json)
         else:
             _print_reference(lab, args.machine, args.instrument, args.full, args.json)
     except LabError as e:

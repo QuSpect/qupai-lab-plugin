@@ -138,6 +138,7 @@ the key's member holds a role on; another bench answers `NOT_FOUND`.
 | `inst.check(op, **args)` | Would this write pass policy, arguments and limits? `{"ok": true, "kind": "write"}` or the refusal, without a session |
 | `inst.reference()`, `m.reference()` | The reference document (`mhs-reference/0`): ops, units, limits, notes |
 | `m.renew()` | Restarts the held session's time limit, unless someone waits |
+| `lab.release(machine, *, reason="")` | Ends your own session on a machine, one a killed or stuck script left held ([below](#a-session-left-held)); None when there was none |
 | `lab.save(path, value, **meta)` | Writes `value` as JSON (folders made as needed); answers `{"file": path, **meta}` |
 | `lab.table(path, rows)` | Writes a list of dicts as CSV; answers `{"file": path, "rows": n}` |
 | `lab.changes(path)` | Writes the writes made through this `Lab` as JSON (below) and answers it |
@@ -252,6 +253,8 @@ end of the coding agent's command would otherwise stop it halfway, with the benc
    what it waits for and how the wait goes, and the run's `runs/<id>/manifest.json` has `status` `running` until the
    run ends. To stop it, send SIGTERM (`pkill -TERM -f 'run.py <bench>'`): the script's `finally` puts back what it
    changed and the block releases the bench. Never SIGKILL it: the session would stay held until its idle limit.
+   If it was killed anyway, or it does not end after SIGTERM, end the session yourself:
+   `qupai-lab release <bench> --lab <lab>` ([below](#a-session-left-held)).
 
 SIGTERM and SIGINT while a block holds a machine (a copy, or a run's live machine) release it before the script
 exits: the first one raises `SystemExit(143)` (SIGTERM) or `KeyboardInterrupt` (SIGINT) in the block, the block's
@@ -259,6 +262,29 @@ end releases the session with the reason `qupai-lab: stopped by SIGTERM`, and a 
 withdrawn. A signal that comes while a session starts or ends waits until that call is done; a repeat while the
 script stops is ignored. The handlers are installed when the block starts and the script's own are back at its
 end (a signal the script ignores stays ignored). Only the main thread installs them.
+
+### A session left held
+
+A script that was killed (SIGKILL, a closed terminal, a crash of the machine it ran on) or that hangs while it stops
+leaves its session held: nobody else gets the machine until the lab's idle limit ends it. End it yourself:
+
+```
+$ qupai-lab release signal-bench --lab magnetic --reason "run.py hung after SIGTERM"
+Ended your session on signal-bench (held since 2026-12-04 05:25:19 UTC, purpose: angle scan).
+Its settings stay as they are; the lab records them.
+```
+
+It is the lab's MCP `end_session`, from a shell: the lab ends the session as it ends any. A session that restores (a
+simulated copy's, or a live machine's set to restore) puts the settings back and reads them back, and says so when
+something differs; a live machine's other session leaves the settings as they are, and the lab records them. The
+machine then goes to the next in its queue. Stop the script that holds it first, with SIGTERM: a script whose
+session is ended under it is refused at its next call and stops. A free machine, or a session that ended just
+before, is said on stderr and is not an error (exit 0).
+
+Only your own session: one your account holds, from any of your scripts, conversations or keys. Another's is
+refused (`NOT_YOURS`, naming its holder as the lab may, exit 1); only they end it, or the lab's admin from the
+bench's page. `--json` prints the lab's record of the ended session (`restores`, `restore`); from Python,
+`lab.release(machine, reason="…")` answers the same, or None. Without `--lab`, the lab of `QUPAI_LAB_URL`.
 
 ## A Moku with the official SDK
 
