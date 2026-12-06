@@ -20,9 +20,11 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-# The manufacturer's own Python package for a Moku, at the version m.moku() is tested with. qupai-lab only builds
-# its arguments and never imports it.
-moku = ["moku==4.3.0.1"]
+# The manufacturer's own Python package for a Moku, in the range m.moku() is tested with: 4.3.0.1 (MokuOS 4.3 and
+# earlier) and 4.4.0.0 (MokuOS 4.4 on, which needs it). A range, so installing qupai-lab keeps the generation a
+# computer has: a pin of 4.3.0.1 put a workstation whose Mokus run MokuOS 4.4 back on 4.3. qupai-lab only builds the
+# package's arguments and never imports it.
+moku = ["moku>=4.3.0.1,<4.5"]
 
 [project.urls]
 Homepage = "https://github.com/QuSpect/qupai-lab-plugin"

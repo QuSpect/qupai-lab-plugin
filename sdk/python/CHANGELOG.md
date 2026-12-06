@@ -1,7 +1,13 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
-## Unreleased
+## 0.8.1
 
+On a lab workstation, 2026-12-04, updating the seat reinstalled `qupai-lab[moku]==0.8.0`, whose extra pinned
+`moku==4.3.0.1`: it took the workstation's `moku` from 4.4.0.0 back to 4.3.0.1, while its Mokus run MokuOS 4.4, which
+needs the 4.4 package. Nothing had failed yet; the member's agent was about to use the datalogger through `m.moku()`.
+
+- **The `moku` extra is a range, `moku>=4.3.0.1,<4.5`**: an install keeps the package a computer has, and a new one
+  gets the newest 4.4. The tests run with both generations, as before.
 - **A Moku's streams go through the lab** (InstruCore's Moku plugin 1.7.0, instrucore-plugin-moku#3). The README
   no longer says streaming bypasses it: the package's `get_stream_data` and `stream_to_file` run `mokucli` against
   the stand-in's address, mokucli reads `GET /api/v2/render` and `POST /api/v2/get_chunk`, and the stand-in, which

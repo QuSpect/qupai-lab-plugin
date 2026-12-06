@@ -368,7 +368,8 @@ for a MokuOS 4.4 Moku); InstruCore 0.27.1 or later takes 4.4's calls. `m.moku()`
   the package reports as "Method not found".
 
 `moku` is not a dependency of `qupai-lab`: a QuPai sandbox has 4.3.0.1, and `pip install "qupai-lab[moku]"` installs
-that version (MIT). The tests run with 4.3.0.1 and with 4.4.0.0.
+the newest 4.3 or 4.4 (MIT), keeping one already there. Use 4.4 with a Moku on MokuOS 4.4 or later, 4.3.0.1 with an
+older one. The tests run with 4.3.0.1 and with 4.4.0.0.
 
 ## The record and `changes.json`
 
