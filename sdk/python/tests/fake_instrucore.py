@@ -10,6 +10,10 @@ holds it answers the same session, as InstruCore does for the same caller.
 that held it is then answered as InstruCore answers a caller that holds the machine no more, ``BENCH_NOT_HELD`` on
 the bench (``SESSION_REQUIRED`` on a copy), or ``BENCH_HELD`` while another holds it, also through the Moku endpoint.
 
+``POST /v1/machines/<id>/sessions/end`` ends the caller's own session, or another's for a key in ``admin_keys``
+(``revoked``); anyone else's is ``FORBIDDEN``. A machine's reference carries its session with ``mine``, as
+InstruCore's does.
+
 ``/v1/moku/<machine>/<device>/api/<group>/<operation>`` stands in for InstruCore's copy of a Moku's own HTTP API
 (the endpoint for the official moku package), on a machine the fake knows: the Moku's answers in its own envelope (``success``, ``data``,
 ``messages``, ``code``) and a ``Moku-Client-Key`` with the claim. ``prefix`` mounts the lab under a path, as a
@@ -87,6 +91,8 @@ class FakeInstruCore:
         self.direct_keys: set[str] = set()  # keys of people who work the lab directly
         self.holders: dict[str, str] = {}  # machine → the key that started its session
         self.ended: dict[str, str] = {}  # machine → the key whose session someone else ended (end_by_other)
+        self.admin_keys: set[str] = set()  # keys of the lab's admins: they may end another's session (revoked)
+        self.other_org = False  # end_by_other's holder is outside the caller's organization: not named
         self.queues: dict[str, list[dict[str, Any]]] = {}  # machine → the requests waiting for it, as its queue lists them
         self.before: dict[tuple[str, str], Callable[[], None]] = {}  # called as that request arrives
         self.moku_refusal: str | None = None  # set: every Moku call is refused with it, in the Moku's envelope
@@ -178,6 +184,22 @@ class FakeInstruCore:
             "status": "online",
         }
 
+    def _is_holder(self, machine: str, key: str) -> bool:
+        """Whether ``key``'s account holds ``machine``'s session: one started by that key, or a copy's (the fake
+        does not say who holds a copy) unless someone else holds it (``end_by_other``)."""
+        holder = self.holders.get(machine)
+        return holder == key if holder is not None else self.sessions[machine].get("client_id") != "other"
+
+    def _session_seen(self, machine: str, key: str) -> dict[str, Any]:
+        """A machine's session in its reference (InstruCore core/reference.py ``_session``): ``mine`` is the
+        same account; another organization's holder is not named."""
+        s = self.sessions[machine]
+        mine = self._is_holder(machine, key)
+        other_org = s.get("client_id") == "other" and self.other_org
+        return {"held": True, "mine": mine, "holder": None if other_org else s.get("client_name"),
+                "kind": None if other_org else ("run" if s.get("run") else "session"),
+                "run": None if other_org else s.get("run"), "since": s.get("started_at"), "other_org": other_org}
+
     def listing(self) -> dict[str, Any]:
         free = [c for c in COPIES if c not in self.sessions]
         return {
@@ -188,7 +210,10 @@ class FakeInstruCore:
             "discovery": {},
         }
 
-    def _session(self, copy: str, purpose: str) -> dict[str, Any]:
+    def _session(self, copy: str, purpose: str, key: str = "") -> dict[str, Any]:
+        """A session for ``key`` on ``copy`` (a copy, or the bench): ``key`` holds it from now on."""
+        if key:
+            self.holders[copy] = key
         self._n += 1
         s = {"session_id": f"s_{self._n:04d}", "machine": copy, "instruments": list(_instrument_ids(copy).values()),
              "client_id": "qupai:t:u", "client_name": "Ada", "purpose": purpose, "project": None,
@@ -210,16 +235,25 @@ class FakeInstruCore:
                 return 200, self._machine(mid)
             return 404, _err("NOT_FOUND", f"机器 {rest[1]} 不存在", resource="machine")
         if method == "GET" and len(rest) == 3 and rest[0] in ("machines", "instruments") and rest[2] == "reference":
-            return 200, {"schema": "mhs-reference/0", rest[0][:-1]: rest[1]}
+            ref: dict[str, Any] = {"schema": "mhs-reference/0", rest[0][:-1]: rest[1]}
+            if rest[0] == "machines" and _internal(rest[1]) in self.sessions:
+                ref["session"] = self._session_seen(_internal(rest[1]), key)
+            return 200, ref
         if method == "POST" and len(rest) == 3 and rest[0] == "machines" and rest[2] == "sessions":
             return self._start(_internal(rest[1]), body or {}, key)
         if method == "POST" and len(rest) == 4 and rest[0] == "machines" and rest[2:] == ["sessions", "end"]:
             mid = _internal(rest[1])
-            s = self.sessions.pop(mid, None)
-            self.holders.pop(mid, None)
+            s = self.sessions.get(mid)
             if s is None:
                 return 404, _err("NOT_FOUND", f"机器 {mid} 上没有会话", resource="session")
-            return 200, {**s, "reason": "released", "note": (body or {}).get("reason", ""), "restore": {"ok": True}}
+            if not self._is_holder(mid, key) and key not in self.admin_keys:
+                return 403, _err("FORBIDDEN", "只能结束自己的会话；结束别人的会话需要管理员模式", required_role="admin")
+            revoked = not self._is_holder(mid, key)
+            self.sessions.pop(mid, None)
+            self.holders.pop(mid, None)
+            return 200, {**s, "reason": "revoked" if revoked else "released", "note": (body or {}).get("reason", ""),
+                         "by": key, "restores": mid != "bench",
+                         "restore": {"ok": True, "differences": [], "errors": []}}
         if method == "POST" and len(rest) == 4 and rest[0] == "machines" and rest[2:] == ["sessions", "renew"]:
             s = self.sessions.get(_internal(rest[1]))
             return (200, {**s, "expires_in_s": 1800.0}) if s else (404, _err("NOT_FOUND", "no session"))
@@ -311,7 +345,7 @@ class FakeInstruCore:
                      if r["queue"] == queue and r["status"] in ("pending", "offered")), None)
         if mine is not None and mine["status"] == "offered":
             mine["status"] = "granted"
-            return 201, self._session(mine["machine"], mine["purpose"])
+            return 201, self._session(mine["machine"], mine["purpose"], key)
         if mine is not None:
             return 202, _queued(mine)
         if self.polls_until_offer > 0:
@@ -325,15 +359,14 @@ class FakeInstruCore:
         if target == "bench":
             if "bench" in self.sessions:
                 return 409, _err("MACHINE_IN_SESSION", "bench 正在使用中", machine="bench")
-            session = self._session("bench", body.get("purpose", ""))
-            self.holders["bench"] = key
+            session = self._session("bench", body.get("purpose", ""), key)
             if self.taken:  # a run on the bench its member already holds takes that session
                 session["taken"] = True
             return 201, session
         free = [c for c in ((target,) if target in COPIES else COPIES) if c not in self.sessions]
         if not free:
             return 409, _err("MACHINE_IN_SESSION", f"{target} 正在使用中", machine=target)
-        return 201, self._session(free[0], body.get("purpose", ""))
+        return 201, self._session(free[0], body.get("purpose", ""), key)
 
     def _op(self, inst: str, kind: str, op: str, args: dict[str, Any], key: str = "") -> tuple[int, Any]:
         owner = next((m for m in ("bench", *COPIES) if inst in _instrument_ids(m).values()), None)

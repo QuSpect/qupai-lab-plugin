@@ -26,6 +26,7 @@ from qupai_lab import direct as _direct
 from qupai_lab import changes as _changes
 from qupai_lab.moku_forward import Forwarder
 from qupai_lab import runs as _runs
+from qupai_lab import reference as _reference
 from qupai_lab.errors import LabError, RunSessionEnded, from_response
 from qupai_lab.record import Recorder, dumps, ensure_parent, now_iso
 
@@ -663,6 +664,84 @@ class Lab:
         machine for the block, as the person's own session; one they already held when the block began stays
         held at its end."""
         return Machine(self, machine_id, purpose=purpose, wait_s=wait_s)
+
+    def describe(self, machine: str | None = None, instrument: str | None = None, full: bool = False) -> dict[str, Any]:
+        """What a machine or an instrument can do, what limits it and how it is now: InstruCore's reference document
+        (``mhs-reference/0``), as its MCP ``describe`` tool gives it. Give exactly one of ``machine`` (its public or
+        internal id) or ``instrument`` (its id).
+
+        A machine's is its index unless ``full``: each instrument's ops (doc, args), limits, notes and facts, health
+        and the session, and of ``access`` only the ops refused to you (``refused``). Each op's JSON Schemas and an
+        instrument's capabilities, limit views and execution contract are left out (``held_back`` names them;
+        ``before_operating`` says when an instrument's steps must be read first): ``describe(instrument=…)`` gives
+        them. An instrument's is whole. A read: it needs no session and holds nothing. ``sha256`` covers the static
+        part, so a script can tell when what it read before has changed."""
+        if (machine is None) == (instrument is None):
+            names = [m["id"] for m in self.machines()]
+            raise LabError("INVALID_ARGS",
+                           f"give exactly one of machine or instrument (machines here: {', '.join(names) or 'none'})",
+                           {"machines": names})
+        if instrument is not None:
+            return self.request("GET", f"/v1/instruments/{_seg(instrument)}/reference")
+        try:
+            ref = self.request("GET", f"/v1/machines/{_seg(machine)}/reference")
+        except LabError as e:
+            raise self._naming_machines(e) from None
+        return ref if full else _reference.machine_index(ref)
+
+    def release(self, machine: str, *, reason: str = "") -> dict[str, Any] | None:
+        """Ends your own session on ``machine`` (its public or internal id), as the lab's MCP ``end_session`` does: a
+        session a script left held when it was killed or hangs, or one started in a conversation (``qupai mcp``).
+        Stop the script that holds it first (SIGTERM): ending its session under it stops it at its next call.
+
+        The lab ends it as it ends any session: a session that restores (a simulated copy's, a live machine's set to
+        restore) puts the settings back and reads them back, a live machine's other session leaves them as they are
+        and the lab records them, and the machine goes to the next in its queue. Answers the lab's record of the
+        ended session (``restores``, and ``restore``: ``ok``, ``differences``, ``errors``), or None when there was
+        none to end: the machine is free, or its session ended before this asked (both said on stderr).
+
+        Only your own session: one your account holds, from any script, conversation or key of yours. Another's is
+        refused with ``NOT_YOURS``, naming its holder as the lab may: only they end it, or the lab's admin from the
+        bench's page. ``reason`` goes into the lab's record of the session, after ``qupai-lab release``."""
+        try:
+            seen = self.request("GET", f"/v1/machines/{_seg(machine)}", record=False)
+        except LabError as e:
+            raise self._naming_machines(e) from None
+        name = str(seen.get("public_id") or seen.get("id") or machine)
+        internal = str(seen.get("id") or machine)
+        if not seen.get("session"):
+            _say(f"{name} is free: no session to end")
+            return None
+        # The machine's reference says whether the session is the caller's (``mine``: the same account), as the
+        # lab's MCP describe shows it; the machine's own listing names a holder only by principal.
+        ref = self.request("GET", f"/v1/machines/{_seg(internal)}/reference", record=False)
+        session = ref.get("session") if isinstance(ref, dict) else None
+        if not isinstance(session, dict) or not session.get("held"):
+            raise LabError("MACHINE_BUSY", f"the session on {name} is starting or ending, or has just ended: look "
+                           "again (qupai-lab machines)", {"machine": name})
+        if not session.get("mine"):
+            who = _holder_text({"name": session.get("holder"), "since": session.get("since"),
+                                "run": session.get("run")})
+            raise LabError("NOT_YOURS", f"{name} is {who}: not your session. Only its holder ends it, or the lab's "
+                           "admin from the bench's page", {"machine": name, "session": session})
+        body = {"reason": (f"qupai-lab release: {reason}" if reason else "qupai-lab release")[:256]}
+        try:
+            with stop.shielded():  # a signal now waits until the session has ended
+                ended = self._request("POST", f"/v1/machines/{_seg(internal)}/sessions/end", body, force=True).data
+        except LabError as e:
+            if e.code == "NOT_FOUND":
+                _say(f"the session on {name} had already ended")
+                return None
+            raise
+        return ended if isinstance(ended, dict) else {}
+
+    def _naming_machines(self, e: LabError) -> LabError:
+        """A machine's ``NOT_FOUND``, with the machines there named; any other refusal as it came."""
+        if e.code != "NOT_FOUND":
+            return e
+        names = [m["id"] for m in self.machines()]
+        return LabError("NOT_FOUND", f"{e.message} (machines here: {', '.join(names) or 'none'})",
+                        {**e.detail, "machines": names}, e.status)
 
     # ---- files ----
 

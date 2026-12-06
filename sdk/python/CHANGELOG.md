@@ -10,6 +10,45 @@
   network. No code changes: a test now shows the stand-in passing a chunk's bytes, an empty chunk, the render graph
   and a refusal's own status back unchanged.
 
+## 0.8.0
+
+On a lab workstation, 2026-12-04, a member's script that held the Magnetic bench hung while it stopped and kept the
+bench held. The member's agent ended the session with the lab's MCP `end_session`. A workstation that works a lab
+through this SDK alone (0.7.0) had no way to do that: `Machine.release()` ends only the hold of its own block.
+
+- **`Lab.release(machine, *, reason="")`** ends your own session on a machine (public or internal id), as the lab's
+  MCP `end_session` does: `POST /v1/machines/<id>/sessions/end` with the reason `qupai-lab release[: reason]` (256
+  characters at most). It looks first: a free machine answers None (said on stderr), and a session that is not the
+  caller's account's (the machine reference's `session.mine`, InstruCore 0.2.0 on) is refused with `NOT_YOURS`,
+  naming the holder as the lab may, without asking the lab to end it, also for the lab's admin. An unknown machine's
+  `NOT_FOUND` names the machines, as `describe`'s does. A session that ended before the end was asked answers None.
+  It answers the lab's record of the ended session (`restores`, `restore`). In a script's record only the end is a
+  line, not the looks.
+- **`qupai-lab release <machine>`**, `--reason`, `--json`, `--lab`: the same from a shell; it says whether the lab
+  put the settings back and whether they matched, or that they stay as they are, and that a run whose session it
+  was stops. Exit 0 when the session ended or there was none, 1 when refused.
+- The README says when to use it: a detached run that was killed or does not end after SIGTERM.
+- Nothing else changes: every existing call, its arguments and its answers are as in 0.7.0.
+
+## 0.7.0
+
+Agents with a shell (Codex, Claude Code on a lab workstation) work a lab through this SDK alone, without the lab's MCP
+tools (the owner, 2026-12-02). What they still needed MCP for was looking at what a machine can do.
+
+- **`Lab.describe(machine=None, instrument=None, full=False)`**: a machine's or an instrument's reference
+  (InstruCore's `mhs-reference/0`) from `GET /v1/machines/<id>/reference` or `/v1/instruments/<id>/reference`, as the
+  lab's MCP `describe` gives it. A machine's is its index unless `full`: each instrument's ops (doc, args), limits,
+  notes and facts, health and the session, and of `access` the ops refused to the caller; each op's JSON Schemas and
+  an instrument's capabilities, limit views and execution contract are left out, named in `held_back`, and
+  `before_operating` says when an instrument's steps must be read first. Give exactly one of machine or instrument
+  (`INVALID_ARGS` names the machines); an unknown machine's `NOT_FOUND` names them too. A read: no session, nothing
+  held; it works wherever the SDK reaches a lab (`from_env`, `from_qupai` through the gateway, a workstation's door,
+  `Lab(url, key)`).
+- **`qupai-lab describe <machine>`**, `--instrument <id>`, `--full`, `--json`, `--lab`: the same as short lines,
+  each op as `read|write op(arg: type unit [min..max] = default) — doc`, where the range is the one that applies to
+  the caller (`access.tier`), then the limits, the ops denied and those refused to the caller.
+- Nothing else changes: every existing call, its arguments and its answers are as in 0.6.4.
+
 ## 0.6.4
 
 On a lab workstation, 2026-12-01, the platform was updated while a member's scripts worked the Magnetic bench. The
