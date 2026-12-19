@@ -66,6 +66,11 @@ workstation's own credential, which no seat can read, so a grant to the workstat
 nowhere else; your key on another machine carries no such grant. `m.moku()`'s calls take the same way.
 `Lab(url, key, unix_socket=…)` sends a `Lab`'s requests through any such socket.
 
+**On your own linked computer** (`qupai link`) the link's service serves the same kind of socket, `lab.sock` in the
+link's folder (`qupai/link` in your configuration directory), and `Lab.from_qupai` uses it when it answers. It adds
+your computer's name and a signature made with its key, so QuPai can say through which computer you work a lab; it
+gives you nothing you did not have. When the link is off the calls go directly, at once.
+
 ## Look first
 
 Before a script changes anything, look at the lab. Both commands only read: they hold nothing.

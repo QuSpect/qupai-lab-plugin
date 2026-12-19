@@ -13,6 +13,11 @@ call. The gateway is the platform's own address unless ``QUPAI_GATEWAY`` names a
 On a lab workstation every call goes through the workstation's door, a local Unix socket
 (``QUPAI_WORKSTATION_LAB_SOCKET``, else ``/Library/QuPai/workstation/lab.sock`` when it exists). The door adds the
 workstation's own credential, which no seat can read, so a grant to the workstation counts there and nowhere else.
+
+On a person's own linked computer (``qupai link``) the link's service serves the same kind of socket, ``lab.sock`` in
+the link's folder (``qupai/link`` in the configuration directory). It adds the computer's name and a signature made
+with the computer's key, so QuPai can say through which computer a lab is worked; it grants nothing. It is used when
+it answers, and a call goes directly when it does not (the link is off): the link never stops a lab call.
 Standard library only, as the rest of the Lab SDK.
 """
 
@@ -40,6 +45,10 @@ GATEWAY_ENV = "QUPAI_GATEWAY"
 SOCKET_ENV = "QUPAI_WORKSTATION_LAB_SOCKET"
 # Where the workstation's door listens (``qupai workstation door``); the door serves only the seats of the workstation.
 WORKSTATION_SOCKET = Path("/Library/QuPai/workstation/lab.sock")
+# Where a linked computer's lab socket is, under the configuration directory (``qupai link run`` serves it).
+LINK_SOCKET = ("qupai", "link", "lab.sock")
+# How long the link's socket has to take a connection before a call goes directly instead.
+LINK_PROBE_S = 0.5
 LAB_ACCESS = "/v1/me/lab-access"
 TIMEOUT_S = 30.0
 ASK_HINT = 'for any other lab, ask its agent: qupai ask -lab <lab> "…" (or the ask tool of qupai mcp)'
@@ -113,16 +122,62 @@ def signin() -> tuple[str, str, Path]:
     return server, key, path
 
 
+def link_socket() -> Path | None:
+    """Where a linked computer's lab socket is: ``qupai/link/lab.sock`` in the configuration directory; None where
+    there is no configuration directory, and on Windows, where the link does not run."""
+    if sys.platform == "win32":
+        return None
+    base = config_dir()
+    return base.joinpath(*LINK_SOCKET) if base else None
+
+
+def _answers(path: str) -> bool:
+    """Whether a Unix socket at ``path`` takes a connection now."""
+    family = getattr(socket, "AF_UNIX", None)
+    if family is None:
+        return False
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(LINK_PROBE_S)
+        sock.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def is_link_socket(path: str | None) -> bool:
+    """Whether ``path`` is this computer's link socket (and not a workstation's door)."""
+    link = link_socket()
+    return bool(path and link and os.path.abspath(path) == os.path.abspath(link))
+
+
 def workstation_socket() -> str | None:
-    """The workstation's door: ``QUPAI_WORKSTATION_LAB_SOCKET``, else ``/Library/QuPai/workstation/lab.sock`` when
-    that socket exists; None on any other machine."""
+    """The socket every call goes through, or None to call directly:
+
+    - ``QUPAI_WORKSTATION_LAB_SOCKET`` when it names one; when it names this computer's link socket and nobody
+      answers there (the link was turned off), None. A workstation's door that does not answer stays the way: it
+      restarts, and only through it does the workstation's grant count.
+    - else the workstation's door, ``/Library/QuPai/workstation/lab.sock``, when that socket exists;
+    - else this computer's link socket, when it answers."""
     given = os.environ.get(SOCKET_ENV, "").strip()
     if given:
+        if is_link_socket(given) and not _answers(given):
+            return None
         return given
     try:
-        return str(WORKSTATION_SOCKET) if WORKSTATION_SOCKET.is_socket() else None
+        if WORKSTATION_SOCKET.is_socket():
+            return str(WORKSTATION_SOCKET)
     except OSError:
-        return None
+        pass
+    link = link_socket()
+    try:
+        if link and link.is_socket() and _answers(str(link)):
+            return str(link)
+    except OSError:
+        pass
+    return None
 
 
 # ── HTTP over the workstation's Unix socket ─────────────────────────────────────────────────────
@@ -204,7 +259,11 @@ def _name(value: Any) -> str:
 
 
 def _where(server: str, unix_socket: str | None) -> str:
-    return f"{server}, through the workstation's door at {unix_socket}" if unix_socket else server
+    if not unix_socket:
+        return server
+    if is_link_socket(unix_socket):
+        return f"{server}, through this computer's link at {unix_socket}"
+    return f"{server}, through the workstation's door at {unix_socket}"
 
 
 def lab_access(server: str, key: str, unix_socket: str | None, opener: Opener, path: Path | None = None) -> dict[str, Any]:
@@ -299,7 +358,7 @@ def route(lab: str, *, opener: Opener | None = None) -> Route:
     entry = next((e for e in labs if isinstance(e, dict) and lab in (e.get("lab"), e.get("listing"))), None)
     if entry is None or not entry.get("listing"):
         mine = _listed(labs)
-        here = "from this workstation" if unix_socket else "from this machine"
+        here = "from this workstation" if unix_socket and not is_link_socket(unix_socket) else "from this machine"
         may = f"you may work these labs directly {here}: {mine}" if mine else (
             f"you may work no lab directly {here} (direct access is a grant QuPai staff make)")
         raise LabError(

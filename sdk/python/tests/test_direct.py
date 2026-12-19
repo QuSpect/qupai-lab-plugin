@@ -297,6 +297,64 @@ def test_a_door_that_does_not_answer(door_path: str, tmp_path: Path, monkeypatch
     assert f"https://qupai.example, through the workstation's door at {door_path}" in e.value.message
 
 
+# ── on a person's own linked computer: through the link's socket, when it answers ────────────────
+
+
+@unix_only
+def test_a_linked_computers_socket_is_used_when_it_answers(
+    platform: FakeInstruCore, door_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    platform.serve_unix(door_path)
+    monkeypatch.setattr(direct, "link_socket", lambda: Path(door_path))
+    sign_in(tmp_path, monkeypatch, "https://qupai.example")  # only the link's socket carries it
+    access(platform, [SIM])
+    lab = Lab.from_qupai("sim", runs=False)
+    assert (lab.url, lab.unix_socket) == ("https://qupai.example/rest/lab-sim", door_path)
+    lab.poll_s = 0
+    with lab.machine("signal-bench-sim") as m:
+        m.role("dg822_pro_usb").read("get_waveform", channel=1)
+    assert [s.full_path for s in platform.seen][:2] == ["/v1/me/lab-access", "/rest/lab-sim/v1/machines"]
+    # The link adds the computer's name and its signature itself: nothing of them comes from here.
+    assert not any(k.lower().startswith("x-qupai-") for s in platform.seen for k in s.headers)
+
+
+@unix_only
+@pytest.mark.parametrize("named", [False, True], ids=["found", "named-by-the-environment"])
+def test_a_link_that_is_off_never_stops_a_call(
+    platform: FakeInstruCore, door_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    # The socket's file is there (the link's service left it, or a terminal outlived it), and nobody answers.
+    left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    left.bind(door_path)
+    left.close()
+    monkeypatch.setattr(direct, "link_socket", lambda: Path(door_path))
+    if named:
+        monkeypatch.setenv(direct.SOCKET_ENV, door_path)
+    sign_in(tmp_path, monkeypatch, root(platform))
+    access(platform, [SIM])
+    slept: list[float] = []
+    monkeypatch.setattr(direct, "_sleep", slept.append)
+    lab = Lab.from_qupai("sim", runs=False)
+    assert lab.unix_socket is None and lab.url == f"{root(platform)}/rest/lab-sim"
+    assert not slept  # directly, at once: no wait for a link that is not there
+
+
+@unix_only
+def test_a_door_is_kept_even_when_a_link_socket_answers(
+    platform: FakeInstruCore, door_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    platform.serve_unix(door_path)
+    other = FakeInstruCore(prefix="/rest/lab-sim").start()
+    link = os.path.join(os.path.dirname(door_path), "link.sock")
+    try:
+        other.serve_unix(link)
+        monkeypatch.setattr(direct, "WORKSTATION_SOCKET", Path(door_path))
+        monkeypatch.setattr(direct, "link_socket", lambda: Path(link))
+        assert direct.workstation_socket() == door_path
+    finally:
+        other.stop()
+
+
 @unix_only
 def test_the_moku_stand_in_goes_through_the_door(
     platform: FakeInstruCore, door_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

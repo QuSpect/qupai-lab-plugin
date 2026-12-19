@@ -1,5 +1,22 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## 0.9.0
+
+On a person's own linked computer (`qupai link`, the `qupai` command from its release after v0.8.42) the link's
+service serves a lab socket, as a lab workstation's door does. A lab call through it carries the computer's name and a
+signature made with the computer's key, so QuPai can say through which computer a lab is worked: the staff console's
+graph then draws the person, their computer and the lab. It grants nothing.
+
+- **`Lab.from_qupai` finds the link's socket by itself**: `qupai/link/lab.sock` in the configuration directory, the
+  folder the command uses. Before, only `QUPAI_WORKSTATION_LAB_SOCKET` named it, and a terminal the person opened
+  themselves, or one the Deck started without that variable, called directly and unnamed.
+- **A link that is off never stops a call.** When the link's socket does not take a connection within half a second
+  (the link's service is not running, or a terminal outlived it), the call goes directly at once. Before, a variable
+  naming a dead socket made `from_qupai` wait up to five minutes and then fail. A workstation's door that does not
+  answer is waited for as before: only through it does the workstation's grant count.
+- A workstation's door is used before a link's socket on a computer that has both. Nothing changes on a lab
+  workstation, in a sandbox, or for a `Lab(url, key)` made by hand.
+
 ## 0.8.1
 
 On a lab workstation, 2026-12-04, updating the seat reinstalled `qupai-lab[moku]==0.8.0`, whose extra pinned

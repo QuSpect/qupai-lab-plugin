@@ -41,6 +41,7 @@ def _no_ambient_lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv(direct.SOCKET_ENV, raising=False)
     monkeypatch.delenv(direct.GATEWAY_ENV, raising=False)
     monkeypatch.setattr(direct, "WORKSTATION_SOCKET", tmp_path / "no-workstation" / "lab.sock")
+    monkeypatch.setattr(direct, "link_socket", lambda: tmp_path / "no-link" / "lab.sock")
 
 
 def lines(path: Path) -> list[dict[str, Any]]:
