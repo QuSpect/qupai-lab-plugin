@@ -2,8 +2,8 @@
 it and how it is now. ``Lab.describe`` reads it; ``qupai-lab describe`` prints it.
 
 ``machine_index`` condenses a machine's reference the way InstruCore's MCP ``describe`` tool does (InstruCore
-``mcp/server.py``, ``machine_index``, at eab18d3): a machine's whole reference is 67k characters on the Magnetic lab
-and 137k on CsMOT, more than an agent reads in one answer. ``text`` writes either kind as short lines a person and
+``mcp/server.py``, ``machine_index``, at eab18d3): a machine's whole reference is 67k characters on one lab and
+137k on another, more than an agent reads in one answer. ``text`` writes either kind as short lines a person and
 an agent can read; ``--json`` prints the reference as the lab returned it.
 """
 

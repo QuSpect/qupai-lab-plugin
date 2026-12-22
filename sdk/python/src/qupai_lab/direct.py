@@ -349,7 +349,7 @@ def route(lab: str, *, opener: Opener | None = None) -> Route:
     (``NO_DIRECT_ACCESS``) a lab the person may not work directly from here, naming the labs they may."""
     lab = (lab or "").strip()
     if not lab:
-        raise LabError("NOT_CONFIGURED", 'Lab.from_qupai(lab) needs the lab\'s id, such as Lab.from_qupai("magnetic")')
+        raise LabError("NOT_CONFIGURED", 'Lab.from_qupai(lab) needs the lab\'s id, such as Lab.from_qupai("my-lab")')
     server, key, path = signin()
     unix_socket = workstation_socket()
     open_ = opener or (socket_opener(unix_socket) if unix_socket else urllib.request.urlopen)

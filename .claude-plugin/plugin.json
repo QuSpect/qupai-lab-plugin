@@ -33,7 +33,7 @@
     "lab": {
       "type": "string",
       "title": "Lab id",
-      "description": "Your lab's id in QuPai, for example csmot: the address ends in /mcp/lab-<lab id>",
+      "description": "Your lab's id in QuPai, for example my-lab: the address ends in /mcp/lab-<lab id>",
       "required": true
     }
   },
