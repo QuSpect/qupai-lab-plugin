@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "python",
+  "bump-minor-pre-major": true,
+  "bootstrap-sha": "d6081efff4c6430be708986e275511a8bb668221",
+  "packages": {
+    "sdk/python": {
+      "component": "sdk",
+      "package-name": "qupai-lab"
+    }
+  }
+}

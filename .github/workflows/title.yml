@@ -1,0 +1,20 @@
+# A pull request's title says what it is (the platform's release design, RP12). It is squash-merged, so its title is
+# the commit release-please reads for the next version and its notes (sdk/python/README.md, Releasing).
+name: title
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions: {}
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          kinds='build|chore|ci|docs|feat|fix|perf|refactor|revert|test'
+          if ! printf '%s' "$TITLE" | grep -qE "^($kinds)(\([a-z0-9][a-z0-9 ,/._-]*\))?!?: [^ ]"; then
+            echo "::error::Start the title with what it is, such as 'fix(link): ...', 'feat: ...' or 'docs: ...' ($kinds)."
+            exit 1
+          fi

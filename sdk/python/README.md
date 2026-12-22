@@ -15,7 +15,10 @@ pip install qupai-lab
 A QuPai sandbox has it already; on your own machine or a lab workstation, install it as above. From a checkout of
 this repository instead: `pip install ./sdk/python`.
 
-**Releasing.** A tag `sdk-vX.Y.Z` on this repository, equal to `qupai_lab.__version__`, runs
+**Releasing.** Merge the release pull request, "chore(main): release sdk X.Y.Z". The platform's `releases` workflow keeps it
+open while there is something to release, with the version and the changelog written from the titles of the merged pull
+requests (`fix: …` a patch, `feat: …` a minor version; squash-merge them). Edit its changelog last, since a later merge writes
+it again. Merging it makes the tag `sdk-vX.Y.Z`, equal to `qupai_lab.__version__`. The tag runs
 `.github/workflows/sdk-release.yml`: it tests the SDK on Python 3.10 and 3.13, builds the sdist and the wheel, checks
 the tag against them, and publishes to PyPI through Trusted Publishing (no token is kept anywhere).
 
