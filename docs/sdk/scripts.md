@@ -131,6 +131,27 @@ platform: `waits`, `waited_s`, `first_at`, `last_at`; [when the platform asks to
 `calls`, `outputs` (the files the run itself left, the raw ones counted in `raw_files`; an analysis adds its own
 later) and `versions`.
 
+### The raw readings of a run
+
+The lab's computer writes down every call of a session with its full answer, and sends that record to QuPai when the
+session has ended. `qupai-lab readings` lists a run's, or fetches them, with your own `qupai` sign-in:
+
+```console
+$ qupai-lab readings experiments/2026-11-22-freq-response/runs/20261122-021116-a3f9
+s-20261122T021118Z-5c1e  frequency response  (signal-bench, 2026-11-22T02:11:18Z)
+  calls.jsonl        48.2 kB  sha256 9f2c41d07be3a815
+  data/trace_1.json   1.3 MB  sha256 04be77c1a2f09d36
+2 files, 1.4 MB. Get all: qupai-lab readings … --get   Some: --get NAME … ('data/*' too)
+```
+
+- The run is its folder (or its `manifest.json`), a live run's id, or a session's id from a manifest (`machines[].session`).
+- `--get` writes them to `data/raw/readings/<record>/` in the run's folder, which a project does not commit; `--to`
+  names another folder. Each file is checked against its SHA-256, and one that is there already is not fetched again.
+- You get what the lab's Runs page shows you: your own runs, or everybody's when you are an administrator of the
+  organization. In a project's sandbox nobody is signed in, and the command says which page to open.
+- A file over 64 MiB stays on the lab's computer: it is listed, with the folder it is in. What a script wrote itself
+  (`lab.save`, `data/raw/`) is in the run's folder and not in the record.
+
 `experiments/INDEX.md` lists each experiment (newest first: its date, from the folder's name, and its README's
 title, without a date of its own) and each of its runs: kind,
 machine, commit (`*`: it differed), start, status and calls; a run folder without a manifest (from an SDK before
