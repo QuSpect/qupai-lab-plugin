@@ -249,7 +249,7 @@ class Lab:
 
     @classmethod
     def from_qupai(cls, lab: str, record: str | os.PathLike[str] | None = None, *, runs: bool | None = None) -> Lab:
-        """The lab ``lab`` (its id, as ``qupai lab list`` names it: ``"magnetic"``) outside QuPai, with the person's
+        """The lab ``lab`` (its id, as ``qupai lab list`` names it: ``"my-lab"``) outside QuPai, with the person's
         own ``qupai`` sign-in (``qupai login``): ``QUPAI_CREDENTIALS``, else ``qupai/credentials.json`` in the
         user's configuration directory.
 

@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         "work directly from here, through a lab workstation's door when this is one.",
     )
     p.add_argument("--json", action="store_true", help="print JSON")
-    p.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (magnetic), with your qupai "
+    p.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (my-lab), with your qupai "
                    "sign-in")
     d = sub.add_parser(
         "describe",
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--instrument", metavar="ID", help="an instrument instead of a machine")
     d.add_argument("--full", action="store_true", help="a machine's whole reference, not its index")
     d.add_argument("--json", action="store_true", help="print the reference as JSON, as the lab returned it")
-    d.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (magnetic), with your qupai "
+    d.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (my-lab), with your qupai "
                    "sign-in")
     e = sub.add_parser(
         "release",
@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("machine", metavar="MACHINE", help="the machine, as qupai-lab machines lists it")
     e.add_argument("--reason", default="", help="why, for the lab's record of the session")
     e.add_argument("--json", action="store_true", help="print the lab's record of the ended session as JSON")
-    e.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (magnetic), with your qupai "
+    e.add_argument("--lab", metavar="LAB", help="a lab you may work directly, by its id (my-lab), with your qupai "
                    "sign-in")
     r = sub.add_parser(
         "run",

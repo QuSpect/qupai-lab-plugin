@@ -35,7 +35,7 @@ needs the 4.4 package. Nothing had failed yet; the member's agent was about to u
 
 ## 0.8.0
 
-On a lab workstation, 2026-12-04, a member's script that held the Magnetic bench hung while it stopped and kept the
+On a lab workstation, 2026-12-04, a member's script that held a lab's bench hung while it stopped and kept the
 bench held. The member's agent ended the session with the lab's MCP `end_session`. A workstation that works a lab
 through this SDK alone (0.7.0) had no way to do that: `Machine.release()` ends only the hold of its own block.
 
@@ -74,7 +74,7 @@ tools (the owner, 2026-12-02). What they still needed MCP for was looking at wha
 
 ## 0.6.4
 
-On a lab workstation, 2026-12-01, the platform was updated while a member's scripts worked the Magnetic bench. The
+On a lab workstation, 2026-12-01, the platform was updated while a member's scripts worked a lab's bench. The
 gateway answered some calls `503` ("UNAVAILABLE: The service is unreachable; retry shortly", no `Retry-After`) for a
 few seconds at a time. The scripts raised, and two hour-long runs stopped half way and were measured again. The
 member's agent then wrote its own retry around every call. Every one of those runs' manifests said
@@ -117,7 +117,7 @@ On a lab workstation, 2026-11-27 to 2026-11-29, a member's scripts worked the be
 ## 0.6.2
 
 On a lab workstation, 2026-11-26, QuPai's gateway answered every call `429 Too Many Requests` ("too many requests
-from this address", `Retry-After: 60`) for about 30 s after a burst of calls; a script working the Magnetic bench
+from this address", `Retry-After: 60`) for about 30 s after a burst of calls; a script working a lab's bench
 raised, and its clean-up failed too. Another run printed nothing for 8 minutes while it waited, until it was killed.
 
 - The platform's `429`, and a `503` that names a `Retry-After`, is waited for and the same call sent again when that
@@ -156,7 +156,7 @@ raised, and its clean-up failed too. Another run printed nothing for 8 minutes w
   Otherwise the call reaches nothing and raises `LabError` `NOT_PUT_BACK` saying why (who holds the machine now,
   someone waiting, the run's longest time, the block already ended), so the script's own `except LabError` goes on
   with the rest of its clean-up. A script that swallows the end and carries on outside a handler still reaches
-  nothing (`RunSessionEnded`, as in 0.6.0). On Magnetic, 2026-11-26, a run's `finally` could not put the Moku's input
+  nothing (`RunSessionEnded`, as in 0.6.0). On a lab, 2026-11-26, a run's `finally` could not put the Moku's input
   back (`BENCH_NOT_HELD`) and left it on DC / 400 mVpp, twice.
 - The manifest's `restore` says what became of the run's settings: the `session` taken to put them back (or
   `why_not`), each change of the clean-up after the end (`after_end`, with `put_back` and, when it did not reach the
@@ -182,12 +182,12 @@ raised, and its clean-up failed too. Another run printed nothing for 8 minutes w
   Runtime hands the run's job as its output: the job then says why a run failed or could not start.
 - `declare_changes(experiment, changes)` writes `<experiment>/changes.json` with a live run's changes declared
   rather than rehearsed (`"declared": true`), checked against what the card takes (`INVALID_CHANGE`): for a lab with no
-  simulated copy, whose run's card was empty and whose first write the lab refused (`APPROVAL_REQUIRED`, Magnetic,
+  simulated copy, whose run's card was empty and whose first write the lab refused (`APPROVAL_REQUIRED`,
   2026-11-26).
 
 ## 0.5.0
 
-- `Lab.from_qupai("magnetic")` works a lab outside QuPai with the person's own `qupai` sign-in, with no `.env`
+- `Lab.from_qupai("my-lab")` works a lab outside QuPai with the person's own `qupai` sign-in, with no `.env`
   (direct lab access, DL8). It reads the sign-in `qupai login` keeps (`QUPAI_CREDENTIALS`, else
   `qupai/credentials.json` in the user's configuration directory: its `server` and `api_key`; the key is never
   printed), asks the platform which labs the person may work directly from where they are
@@ -211,7 +211,7 @@ raised, and its clean-up failed too. Another run printed nothing for 8 minutes w
   local stand-in for the Moku (`qupai_lab.moku_forward`, one per device until the block ends), which passes every
   call on to `<lab>/v1/moku/<machine>/<device>/api/…` with this Lab's key, script header and user agent and keeps the
   writes the lab lists. 4.4's fast transport kept only the host and port of the address it was given and sent no
-  headers, so its calls missed the lab (`MissingApiServer` on the Magnetic lab's MokuOS 4.4 Pro, 2026-11-24).
+  headers, so its calls missed the lab (`MissingApiServer` on a lab's MokuOS 4.4 Pro, 2026-11-24).
   `m.moku()` answers `ip` (`127.0.0.1:<port>`), `manage_bitstreams=False`, `session_trust_env=False` and
   `session_proxies={}`; `session_headers` and `session_hooks` are gone. It sets `MOKU_API_DISABLE_BITSTREAM_MANAGEMENT=1`,
   which 4.4 reads in place of `manage_bitstreams`. Needs InstruCore 0.27.1 for 4.4's calls (its `client_name` and
