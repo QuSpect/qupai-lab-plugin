@@ -239,15 +239,26 @@ def socket_opener(path: str) -> Opener:
 
 class _SameHost(urllib.request.HTTPRedirectHandler):
     """Follows a redirect only where the key may go: to the host that was asked, and never from https to http. urllib
-    takes a request's ``Authorization`` along wherever it is sent."""
+    takes a request's ``Authorization`` along wherever it is sent. Only a question is followed: urllib would send a call
+    that changes something on as a ``GET`` without its body."""
 
     def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
                          newurl: str) -> urllib.request.Request | None:
         old, new = urlsplit(req.full_url), urlsplit(newurl)
         was, now = ((u.scheme, u.hostname, u.port or _PORTS.get(u.scheme)) for u in (old, new))
+        if req.get_method() not in ("GET", "HEAD"):
+            return None
         if was == now or (was == ("http", old.hostname, 80) and now == ("https", old.hostname, 443)):
             return super().redirect_request(req, fp, code, msg, headers, newurl)
         return None  # answered as it came: an HTTPError with the redirect's status
+
+    def http_error_302(self, *answer: Any) -> Any:
+        try:
+            return super().http_error_302(*answer)
+        except ValueError:  # it leads to something that is no address
+            return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 _PORTS = {"http": 80, "https": 443}
@@ -256,6 +267,21 @@ _PORTS = {"http": 80, "https": 443}
 def careful_opener() -> Opener:
     """``urlopen``, but that a person's key is never sent to another host than the one that was named (_SameHost)."""
     return urllib.request.build_opener(_SameHost).open
+
+
+def moved(url: str, status: int, headers: Any) -> LabError:
+    """A redirect that was not followed: where it leads, and that nothing was done."""
+    try:
+        to = urlsplit((headers.get("Location") if headers else "") or "")
+    except ValueError:
+        to = urlsplit("")
+    where = f"{to.scheme}://{to.netloc}" if to.netloc else "another address"
+    asked = urlsplit(url)
+    if (asked.scheme, to.scheme) == ("http", "https") and asked.hostname == to.hostname:
+        return LabError("MOVED", f"{asked.netloc} is reached by https and not by http, and nothing was done: use {where} (for the "
+                        "platform: qupai login with it)", {"location": where}, status)
+    return LabError("MOVED", f"{url} leads to {where}; your key was not sent there and nothing was done. If the address has "
+                    "changed, use the new one (for the platform: qupai login with it)", {"location": where}, status)
 
 
 # ── which labs the person may work directly ─────────────────────────────────────────────────────
@@ -300,10 +326,10 @@ def lab_access(server: str, key: str, unix_socket: str | None, opener: Opener, p
         retry_after = None
         try:
             with opener(req, timeout=TIMEOUT_S) as resp:
-                raw, status = resp.read(), resp.status
+                raw, status, answered = resp.read(), resp.status, resp.headers
                 content_type = resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as e:
-            raw, status = (e.read() if e.fp is not None else b""), e.code
+            raw, status, answered = (e.read() if e.fp is not None else b""), e.code, e.headers
             content_type = e.headers.get("Content-Type", "") if e.headers else ""
             retry_after = e.headers.get("Retry-After") if e.headers else None
         except (urllib.error.URLError, OSError) as e:
@@ -322,6 +348,8 @@ def lab_access(server: str, key: str, unix_socket: str | None, opener: Opener, p
             _sleep(wait)
             tries, waited = tries + 1, waited + wait
             continue
+        if 300 <= status < 400:
+            raise moved(server + LAB_ACCESS, status, answered)
         refusal = from_response(status, raw, content_type) if status >= 400 else None
         wait = pace.next_wait(status, retry_after, repeatable=True, not_forwarded=False, tries=tries, waited=waited,
                               way_down=refusal is not None and pace.way_down(status, refusal.code, refusal.detail))
@@ -373,7 +401,7 @@ def route(lab: str, *, opener: Opener | None = None) -> Route:
         raise LabError("NOT_CONFIGURED", 'Lab.from_qupai(lab) needs the lab\'s id, such as Lab.from_qupai("my-lab")')
     server, key, path = signin()
     unix_socket = workstation_socket()
-    open_ = opener or (socket_opener(unix_socket) if unix_socket else urllib.request.urlopen)
+    open_ = opener or (socket_opener(unix_socket) if unix_socket else careful_opener())
     access = lab_access(server, key, unix_socket, open_, path)
     labs = access["labs"]
     entry = next((e for e in labs if isinstance(e, dict) and lab in (e.get("lab"), e.get("listing"))), None)

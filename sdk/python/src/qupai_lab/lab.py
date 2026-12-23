@@ -208,7 +208,7 @@ class Lab:
         self.unix_socket = unix_socket or None
         self.direct = direct
         # How a request is sent: straight to the address, or through the workstation's door.
-        self._open: _direct.Opener = _direct.socket_opener(unix_socket) if unix_socket else urllib.request.urlopen
+        self._open: _direct.Opener = _direct.socket_opener(unix_socket) if unix_socket else _direct.careful_opener()
         ref = config.running_script_ref() if script_ref is None else script_ref
         self.script_ref: str | None = ref[-config.SCRIPT_REF_MAX :] if ref else None
         self.run_folder = run_folder
@@ -478,6 +478,8 @@ class Lab:
             door = f", through the workstation's door at {self.unix_socket}," if self.unix_socket else ""
             how = {"sent": False} if pace.never_opened(reason) else {"broke": True} if pace.broke(reason) else {}
             raise LabError("UNREACHABLE", f"the lab at {self.url}{door} is unreachable: {reason}", how) from e
+        if 300 <= status < 400:  # not followed: nothing was read or done
+            raise _direct.moved(self.url + path, status, headers)
         if status >= 400:
             err = from_response(status, raw, headers.get("Content-Type", "") if headers else "")
             err._headers = headers  # type: ignore[attr-defined]

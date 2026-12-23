@@ -101,9 +101,7 @@ class Service:
                 return self._send(urllib.request.Request(url, data=data, headers=headers), timeout=TIMEOUT_S)
             except urllib.error.HTTPError as e:
                 if 300 <= e.code < 400:
-                    to = urlsplit(e.headers.get("Location") or "").netloc or "another address"
-                    raise LabError("MOVED", f"{url} leads to {to}, which your sign-in was not made for, so nothing was sent "
-                                   "there; if the platform has a new address, run qupai login with it", status=e.code) from None
+                    raise direct.moved(url, e.code, e.headers) from None
                 refusal = from_response(e.code, e.read(), e.headers.get("Content-Type", ""))
                 wait = pace.next_wait(e.code, e.headers.get("Retry-After"), repeatable=True, not_forwarded=False,
                                       tries=tries, waited=waited, way_down=pace.way_down(e.code, refusal.code, refusal.detail))
@@ -200,6 +198,14 @@ def _sha256(path: Path) -> str:
     return seen.hexdigest()
 
 
+def _chunks(resp: Any, name: str) -> Iterable[bytes]:
+    try:
+        while chunk := resp.read(CHUNK):
+            yield chunk
+    except (OSError, http.client.HTTPException) as e:  # the connection's, not the disk's
+        raise LabError("DAMAGED", f"{name} did not arrive whole (the connection broke off); try again") from e
+
+
 def fetch(service: Service, record: dict[str, Any], file: dict[str, Any], to: Path) -> tuple[Path, bool]:
     """Writes one file of a record under ``to``, once its bytes have the SHA-256 the record says; False beside the path
     when it was there already."""
@@ -215,14 +221,12 @@ def fetch(service: Service, record: dict[str, Any], file: dict[str, Any], to: Pa
     path = "/".join(quote(p, safe="") for p in file["name"].split("/"))
     try:
         with service.open(f"/v1/jobs/{quote(record['id'], safe='')}/files/{path}") as resp, part.open("wb") as out:
-            while chunk := resp.read(CHUNK):
+            for chunk in _chunks(resp, file["name"]):
                 seen.update(chunk)
                 out.write(chunk)
         if seen.hexdigest() != file["sha256"]:
             raise LabError("DAMAGED", f"{file['name']} did not arrive whole (its SHA-256 is not the record's); try again")
         part.replace(target)
-    except http.client.HTTPException as e:
-        raise LabError("DAMAGED", f"{file['name']} did not arrive whole (the connection broke off); try again") from e
     except OSError as e:
         raise LabError("NOT_WRITTEN", f"{file['name']}: {e}") from e
     finally:

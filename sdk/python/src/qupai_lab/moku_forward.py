@@ -31,7 +31,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from qupai_lab import pace
+from qupai_lab import direct, pace
 from qupai_lab.errors import from_response
 
 # How long one call may take at the lab: longer than any the package waits for (a deploy that first uploads
@@ -69,7 +69,7 @@ class Forwarder:
         self._sleep: Callable[[float], None] = time.sleep
         self._rate_said = False  # the platform's 429 was said on stderr; again after an answer that was not one
         # How a call goes to the lab: the Lab's own way (straight, or through a lab workstation's door).
-        self._open = opener or urllib.request.urlopen
+        self._open = opener or direct.careful_opener()
         forwarder = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -142,6 +142,10 @@ class Forwarder:
                 reason = getattr(e, "reason", e)
                 message = f"the lab at {self.target} did not answer ({reason}); nothing was sent to the Moku"
                 self._reply(h, 200, "application/json", _envelope("LAB_UNREACHABLE", message), {})
+                return
+            if 300 <= status < 400:  # not followed, and the package would take it for an answer
+                moved = direct.moved(self.target, status, back)
+                self._reply(h, 200, "application/json", _envelope(moved.code, moved.message), {})
                 return
             if status != 429:
                 self._rate_said = False
