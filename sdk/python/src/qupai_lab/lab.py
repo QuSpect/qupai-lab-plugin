@@ -472,7 +472,7 @@ class Lab:
             with self._open(req, timeout=self.timeout_s) as resp:
                 raw, status, headers = resp.read(), resp.status, resp.headers
         except urllib.error.HTTPError as e:
-            raw = e.read() if e.fp is not None else b""
+            raw = _direct.error_body(e)
             status, headers = e.code, e.headers
         except (OSError, http.client.HTTPException) as e:  # URLError is an OSError; an answer that broke off is none
             reason = getattr(e, "reason", e)

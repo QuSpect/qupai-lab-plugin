@@ -30,6 +30,7 @@ class Host:
     def __init__(self, to: str = "", status: int = 302, unix: str = "") -> None:
         self.to, self.status, self.seen = to, status, []
         self.cut = 0  # how many answers stop in the middle
+        self.fails = 0  # the status of every answer, where it is a refusal
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -41,7 +42,7 @@ class Host:
                 host.seen.append((self.command, self.path, self.headers.get("Authorization")))
                 away = host.to and not self.path.startswith("/here")
                 body = b"" if away else json.dumps({"machines": [], "labs": []}).encode()
-                self.send_response(host.status if away else 200)
+                self.send_response(host.status if away else host.fails or 200)
                 if away:
                     self.send_header("Location", host.to + self.path)
                 self.send_header("Content-Type", "application/json")

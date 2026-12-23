@@ -58,7 +58,7 @@ for a MokuOS 4.4 Moku); InstruCore 0.27.1 or later takes 4.4's calls. `m.moku()`
   `official_sdk` gets `"writes_listed": false`, and a live run of such a script is refused at its first write.
 - **Any lab address.** The stand-in makes the calls, so the lab may be at an http or an https address (an address
   that is neither raises `LabError` `INVALID_URL`). A lab that does not answer reaches the package as a refusal in
-  the Moku's envelope, code `LAB_UNREACHABLE`. A machine's and a device's id are letters, digits, `_` and `-`
+  the Moku's envelope, code `LAB_UNREACHABLE`, which says whether the call may have been done. A machine's and a device's id are letters, digits, `_` and `-`
   (`INVALID_MACHINE`, `INVALID_DEVICE` otherwise).
 - **Streams, through the lab too** (InstruCore's Moku plugin 1.7.0 on). `start_streaming`, `get_stream_status` and
   `stop_streaming` are calls like any other. `get_stream_data` and `stream_to_file` run Liquid Instruments' `mokucli`

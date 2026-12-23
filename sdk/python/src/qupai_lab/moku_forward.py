@@ -19,6 +19,7 @@ Standard library only, as the rest of the Lab SDK.
 
 from __future__ import annotations
 
+import http.client
 import http.server
 import json
 import select
@@ -50,6 +51,15 @@ RATE_WAIT_MAX_S = 20.0
 def _envelope(code: str, message: str) -> bytes:
     """A refusal in the Moku's own envelope, which the package turns into an exception with the message."""
     return json.dumps({"success": False, "data": None, "code": code, "messages": [message]}).encode()
+
+
+def _what_became(reason: object, method: str) -> str:
+    """What a call without an answer did at the Moku, as far as anybody can say."""
+    if pace.never_opened(reason):
+        return "nothing was sent to the Moku"
+    if method == "GET":
+        return "the Moku was not read"
+    return "the call may have been done at the Moku: look before you send it again"
 
 
 class Forwarder:
@@ -137,10 +147,14 @@ class Forwarder:
                 with self._open(req, timeout=UPSTREAM_TIMEOUT_S) as r:
                     status, answer, back = r.status, r.read(), r.headers
             except urllib.error.HTTPError as e:  # the lab's answer all the same (a 404 of an older InstruCore, a 401)
-                status, answer, back = e.code, e.read(), e.headers
-            except (urllib.error.URLError, OSError) as e:
+                status, answer, back = e.code, direct.error_body(e), e.headers
+                if status >= 500 and not answer:  # it failed on the way, or broke off: nobody says what it did
+                    message = f"the lab at {self.target} answered HTTP {status} without a word; {_what_became(e, method)}"
+                    self._reply(h, 200, "application/json", _envelope("LAB_UNREACHABLE", message), {})
+                    return
+            except (OSError, http.client.HTTPException) as e:  # URLError is an OSError; an answer that broke off is none
                 reason = getattr(e, "reason", e)
-                message = f"the lab at {self.target} did not answer ({reason}); nothing was sent to the Moku"
+                message = f"the lab at {self.target} did not answer ({reason}); {_what_became(reason, method)}"
                 self._reply(h, 200, "application/json", _envelope("LAB_UNREACHABLE", message), {})
                 return
             if 300 <= status < 400:  # not followed, and the package would take it for an answer
