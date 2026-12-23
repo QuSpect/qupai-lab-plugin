@@ -101,7 +101,7 @@ class Service:
                 return self._send(urllib.request.Request(url, data=data, headers=headers), timeout=TIMEOUT_S)
             except urllib.error.HTTPError as e:
                 if 300 <= e.code < 400:
-                    raise direct.moved(url, e.code, e.headers) from None
+                    raise direct.moved(url, e.code, e.headers, "GET" if data is None else "POST") from None
                 refusal = from_response(e.code, e.read(), e.headers.get("Content-Type", ""))
                 wait = pace.next_wait(e.code, e.headers.get("Retry-After"), repeatable=True, not_forwarded=False,
                                       tries=tries, waited=waited, way_down=pace.way_down(e.code, refusal.code, refusal.detail))

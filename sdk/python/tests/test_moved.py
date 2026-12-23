@@ -29,6 +29,7 @@ class Host:
 
     def __init__(self, to: str = "", status: int = 302, unix: str = "") -> None:
         self.to, self.status, self.seen = to, status, []
+        self.cut = 0  # how many answers stop in the middle
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -46,7 +47,8 @@ class Host:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(body[: len(body) // 2] if host.cut > 0 else body)
+                host.cut -= 1
 
             do_GET = do_POST = do_PUT = do_DELETE = answer  # noqa: N815
 
@@ -130,6 +132,39 @@ def test_a_redirect_to_no_address_is_said(to: str) -> None:
         with pytest.raises(LabError) as e:
             Lab(host.url, KEY, script_ref="").request("GET", "/v1/machines")
         assert e.value.code == "MOVED"
+    finally:
+        host.close()
+
+
+def test_nobody_knows_what_a_303_to_a_write_did() -> None:
+    """By HTTP it means "done, the result is over there": "nothing was done" would have somebody do it twice."""
+    host = Host("/here", 303)
+    try:
+        lab = Lab(host.url, KEY, script_ref="")
+        with pytest.raises(LabError) as e:
+            lab.request("POST", "/v1/instruments/a/write/x", {"args": {}})
+        assert "is not known" in e.value.message and "nothing was done" not in e.value.message
+        assert "/here/v1/instruments/a/write/x on the same address" in e.value.message
+        assert lab.request("GET", "/v1/machines") == {"machines": [], "labs": []}  # a question is just asked there
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_an_answer_that_breaks_off_is_a_lab_error(method: str) -> None:
+    """A script got http.client's own error. A question is asked again; whether a write was done nobody knows."""
+    host = Host()
+    host.cut = 1
+    try:
+        lab = Lab(host.url, KEY, script_ref="")
+        lab._sleep = lambda s: None
+        if method == "GET":
+            assert lab.request("GET", "/v1/machines") == {"machines": [], "labs": []}
+            assert len(host.seen) == 2
+        else:
+            with pytest.raises(LabError) as e:
+                lab.request("POST", "/v1/instruments/a/write/x", {"args": {}})
+            assert e.value.code == "UNREACHABLE" and e.value.detail.get("broke") is True and len(host.seen) == 1
     finally:
         host.close()
 

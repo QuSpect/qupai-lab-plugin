@@ -56,7 +56,7 @@ qupai-lab: the platform is unavailable for now (503); waiting 5 s, then asking a
 | `INVALID_KEY`, `FORBIDDEN`, `RATE`, `UNAVAILABLE` (the gateway's) | The key, your role on the lab, too many calls (still, after 5 minutes of waiting: [above](#when-the-platform-asks-to-wait)), the lab not reachable through QuPai |
 | `NOT_FOUND` | No such machine or instrument, or a bench you hold no role on |
 | `UNREACHABLE`, `NOT_CONFIGURED` | No answer from the address; no address or key found |
-| `MOVED` | The address sends the call on to another one. Your key is not taken there and nothing was done: use the address the message names, if it is right |
+| `MOVED` | The address sends the call on to another one. Your key is not taken there and nothing was done: use the address the message names, if it is right. Only a write that was answered with 303 may have been done, and the message says so |
 | `UNKNOWN_ROLE`, `NOT_HELD`, `WAIT_TIMEOUT`, `REQUEST_EXPIRED`, `REQUEST_CANCELLED` | The SDK's own: no such role, the machine used outside `with`, no copy offered in `wait_s`, the queue request ended |
 | `INVALID_MACHINE`, `INVALID_DEVICE`, `INVALID_URL` | `m.moku()`'s own: not a plain machine or device id; the lab's address is not http(s)://host[:port][/path] |
 | `INVALID_CHANGE` | `declare_changes`'s own: a change the card would not take |

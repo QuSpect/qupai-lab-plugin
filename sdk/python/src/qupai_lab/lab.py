@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import atexit
 import csv
+import http.client
 import importlib.metadata
 import json
 import os
@@ -473,13 +474,13 @@ class Lab:
         except urllib.error.HTTPError as e:
             raw = e.read() if e.fp is not None else b""
             status, headers = e.code, e.headers
-        except (urllib.error.URLError, OSError) as e:
+        except (OSError, http.client.HTTPException) as e:  # URLError is an OSError; an answer that broke off is none
             reason = getattr(e, "reason", e)
             door = f", through the workstation's door at {self.unix_socket}," if self.unix_socket else ""
             how = {"sent": False} if pace.never_opened(reason) else {"broke": True} if pace.broke(reason) else {}
             raise LabError("UNREACHABLE", f"the lab at {self.url}{door} is unreachable: {reason}", how) from e
         if 300 <= status < 400:  # not followed: nothing was read or done
-            raise _direct.moved(self.url + path, status, headers)
+            raise _direct.moved(self.url + path, status, headers, method)
         if status >= 400:
             err = from_response(status, raw, headers.get("Content-Type", "") if headers else "")
             err._headers = headers  # type: ignore[attr-defined]

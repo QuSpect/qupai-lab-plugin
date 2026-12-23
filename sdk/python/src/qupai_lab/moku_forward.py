@@ -144,7 +144,7 @@ class Forwarder:
                 self._reply(h, 200, "application/json", _envelope("LAB_UNREACHABLE", message), {})
                 return
             if 300 <= status < 400:  # not followed, and the package would take it for an answer
-                moved = direct.moved(self.target, status, back)
+                moved = direct.moved(self.target, status, back, method)
                 self._reply(h, 200, "application/json", _envelope(moved.code, moved.message), {})
                 return
             if status != 429:

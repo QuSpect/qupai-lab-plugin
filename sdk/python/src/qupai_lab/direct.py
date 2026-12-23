@@ -269,14 +269,18 @@ def careful_opener() -> Opener:
     return urllib.request.build_opener(_SameHost).open
 
 
-def moved(url: str, status: int, headers: Any) -> LabError:
-    """A redirect that was not followed: where it leads, and that nothing was done."""
+def moved(url: str, status: int, headers: Any, method: str = "GET") -> LabError:
+    """A redirect that was not followed: where it leads, and that nothing was done. To a call that changes something, 303
+    means by HTTP "done, the result is over there": then nobody knows."""
     try:
         to = urlsplit((headers.get("Location") if headers else "") or "")
     except ValueError:
         to = urlsplit("")
-    where = f"{to.scheme}://{to.netloc}" if to.netloc else "another address"
     asked = urlsplit(url)
+    where = f"{to.scheme}://{to.netloc}" if to.netloc else f"{to.path} on the same address" if to.path else "another address"
+    if status == 303 and method not in ("GET", "HEAD"):
+        return LabError("MOVED", f"{url} answered with another address ({where}), which was not opened. Whether the call was done is "
+                        "not known: look before you send it again", {"location": where}, status)
     if (asked.scheme, to.scheme) == ("http", "https") and asked.hostname == to.hostname:
         return LabError("MOVED", f"{asked.netloc} is reached by https and not by http, and nothing was done: use {where} (for the "
                         "platform: qupai login with it)", {"location": where}, status)
@@ -332,7 +336,7 @@ def lab_access(server: str, key: str, unix_socket: str | None, opener: Opener, p
             raw, status, answered = (e.read() if e.fp is not None else b""), e.code, e.headers
             content_type = e.headers.get("Content-Type", "") if e.headers else ""
             retry_after = e.headers.get("Retry-After") if e.headers else None
-        except (urllib.error.URLError, OSError) as e:
+        except (OSError, http.client.HTTPException) as e:  # URLError is an OSError; an answer that broke off is none
             reason = getattr(e, "reason", e)
             failed = LabError("UNREACHABLE", f"the platform at {where} is unreachable: {reason}",
                               {"server": server, "socket": unix_socket})
