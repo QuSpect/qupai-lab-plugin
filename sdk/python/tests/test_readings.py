@@ -270,6 +270,25 @@ def test_a_connection_that_breaks_off_is_said_and_the_next_file_is_fetched(platf
     assert [p.name for p in (tmp_path / "readings").rglob("*") if p.is_file()] == ["trace 1.bin"]
 
 
+def test_a_connection_that_is_reset_is_not_the_disks_fault(platform: Platform, monkeypatch: pytest.MonkeyPatch,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    class Reset:
+        def __enter__(self) -> Reset:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            pass
+
+        def read(self, _: int) -> bytes:
+            raise ConnectionResetError(54, "Connection reset by peer")
+
+    whole = readings.Service.open
+    monkeypatch.setattr(readings.Service, "open", lambda self, path: Reset() if "/files/" in path else whole(self, path))
+    assert main(["readings", RUN, "--get", "calls.jsonl"]) == 1
+    err = capsys.readouterr().err
+    assert "DAMAGED" in err and "NOT_WRITTEN" not in err
+
+
 def test_a_page_instead_of_an_answer_is_said(platform: Platform, capsys: pytest.CaptureFixture[str]) -> None:
     platform.page = True
     assert main(["readings", RUN]) == 1

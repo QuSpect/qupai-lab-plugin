@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import email.utils
 import errno
+import http.client
 import socket
 from datetime import datetime, timezone
 from typing import Any
@@ -64,8 +65,8 @@ def from_gateway(detail: dict[str, Any] | None) -> bool:
 
 # A connection that could not be opened: nothing of the call was sent.
 _NOT_OPENED = (errno.ECONNREFUSED, errno.ENOENT, errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.EHOSTDOWN)
-# A connection that broke before the answer: the call may have left.
-_BROKE = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+# A connection that broke before the answer was in, or in the middle of it: the call may have left.
+_BROKE = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, http.client.IncompleteRead)
 
 
 def never_opened(reason: object) -> bool:
