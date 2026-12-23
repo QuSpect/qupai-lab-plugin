@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from qupai_lab import __version__, config, direct, reference, runner, runs
+from qupai_lab import __version__, config, direct, readings, reference, runner, runs
 from qupai_lab.errors import LabError
 from qupai_lab.lab import Lab, _parse_time, _utc, listed
 
@@ -187,6 +187,23 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--commit", required=True, help="the approved commit")
     r.add_argument("experiment", help="the experiment's folder, relative to the repository's root")
     r.add_argument("machine", help="the live machine the run holds")
+    g = sub.add_parser(
+        "readings",
+        help="a run's raw readings: list them, or fetch them with your own qupai sign-in",
+        description="Lists the raw readings of a run: every call of the sessions it held with its full answer, as the "
+        "lab's computer sent them to QuPai when each session ended (calls.jsonl, and values over 64 kB under data/), "
+        "with their sizes and checksums. --get fetches them, all or the ones named, and checks each file. Read with "
+        "your own qupai sign-in (qupai login), as the lab's Runs page shows them: your own runs, or everybody's for an "
+        "administrator of the organization. In a project's sandbox there is no such sign-in, and it says which page to "
+        "open. A file over 64 MiB stays on the lab's computer, and it says where. Files a script made itself are not "
+        "in it.",
+    )
+    g.add_argument("run", metavar="RUN", help="a run's folder (experiments/<name>/runs/<id>), a live run's id, or a "
+                   "session's id from a manifest")
+    g.add_argument("--get", nargs="*", metavar="NAME", help="fetch them: all, or these names or patterns ('data/*')")
+    g.add_argument("--to", metavar="FOLDER", help="where to (default: data/raw/readings in the run's folder, which is "
+                   "not committed; else ./readings); each record has a folder of its own there")
+    g.add_argument("--json", action="store_true", help="print JSON")
     i = sub.add_parser(
         "index",
         help="write experiments/INDEX.md from each run's manifest.json",
@@ -200,6 +217,12 @@ def main(argv: list[str] | None = None) -> int:
         return _index(args.folder)
     if args.command == "run":
         return runner.run(args.key_file, args.commit, args.experiment, args.machine)
+    if args.command == "readings":
+        try:
+            return readings.main(args.run, args.get, args.to, args.json)
+        except LabError as e:
+            print(f"qupai-lab: {e}", file=sys.stderr)
+            return 1
     if args.command not in ("machines", "describe", "release"):
         parser.print_help(sys.stderr)
         return 2
