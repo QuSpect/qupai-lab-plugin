@@ -35,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from qupai_lab import __version__, pace
 from qupai_lab.errors import LabError, from_response
@@ -235,6 +235,27 @@ def socket_opener(path: str) -> Opener:
                     urllib.request.HTTPErrorProcessor()):
         opener.add_handler(handler)
     return opener.open
+
+
+class _SameHost(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only where the key may go: to the host that was asked, and never from https to http. urllib
+    takes a request's ``Authorization`` along wherever it is sent."""
+
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
+                         newurl: str) -> urllib.request.Request | None:
+        old, new = urlsplit(req.full_url), urlsplit(newurl)
+        was, now = ((u.scheme, u.hostname, u.port or _PORTS.get(u.scheme)) for u in (old, new))
+        if was == now or (was == ("http", old.hostname, 80) and now == ("https", old.hostname, 443)):
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return None  # answered as it came: an HTTPError with the redirect's status
+
+
+_PORTS = {"http": 80, "https": 443}
+
+
+def careful_opener() -> Opener:
+    """``urlopen``, but that a person's key is never sent to another host than the one that was named (_SameHost)."""
+    return urllib.request.build_opener(_SameHost).open
 
 
 # ── which labs the person may work directly ─────────────────────────────────────────────────────

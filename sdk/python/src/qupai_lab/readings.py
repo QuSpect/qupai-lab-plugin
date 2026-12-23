@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -72,6 +73,8 @@ def asked(what: str) -> Asked:
         if not sessions:
             raise LabError("NO_READINGS", f"the run in {folder} held no machine, so there are no readings of it")
         return Asked(sessions=sessions, folder=folder)
+    if not path.exists() and (path.name == MANIFEST or re.search(r"[\\/]", what)):
+        raise LabError("NOT_A_RUN", f"there is no folder {folder}")
     if path.is_dir():
         raise LabError("NOT_A_RUN", f"{what} is no run's folder: it has no {MANIFEST} (a run's is "
                        "experiments/<name>/runs/<id>)")
@@ -86,6 +89,7 @@ class Service:
         self.server, self._key = server, key
         self.url = os.environ.get(SERVICE_ENV, "").strip().rstrip("/") or server + SERVICE
         self._token = ""
+        self._send = direct.careful_opener()
 
     def _open(self, url: str, token: str, body: Any = None) -> Any:
         data = None if body is None else json.dumps(body).encode()
@@ -94,8 +98,12 @@ class Service:
         tries, waited = 0, 0.0
         while True:
             try:
-                return urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=TIMEOUT_S)
+                return self._send(urllib.request.Request(url, data=data, headers=headers), timeout=TIMEOUT_S)
             except urllib.error.HTTPError as e:
+                if 300 <= e.code < 400:
+                    to = urlsplit(e.headers.get("Location") or "").netloc or "another address"
+                    raise LabError("MOVED", f"{url} leads to {to}, which your sign-in was not made for, so nothing was sent "
+                                   "there; if the platform has a new address, run qupai login with it", status=e.code) from None
                 refusal = from_response(e.code, e.read(), e.headers.get("Content-Type", ""))
                 wait = pace.next_wait(e.code, e.headers.get("Retry-After"), repeatable=True, not_forwarded=False,
                                       tries=tries, waited=waited, way_down=pace.way_down(e.code, refusal.code, refusal.detail))
@@ -103,7 +111,7 @@ class Service:
                     raise refusal from None
                 if tries == 0:
                     print(f"qupai-lab: {pace.notice(e.code, refusal.message, wait, 'the readings')}", file=sys.stderr, flush=True)
-            except (urllib.error.URLError, OSError) as e:
+            except (OSError, http.client.HTTPException) as e:  # URLError is an OSError
                 raise LabError("UNREACHABLE", f"{url} is unreachable: {getattr(e, 'reason', e)}") from e
             _sleep(wait)
             tries, waited = tries + 1, waited + wait
@@ -111,8 +119,10 @@ class Service:
     def open(self, path: str) -> Any:
         for again in (False, True):
             if not self._token:
-                with self._open(self.server + TOKENS, self._key, {"audience": AUDIENCE}) as resp:
-                    self._token = str(json.loads(resp.read())["token"])
+                given = _json(self._open(self.server + TOKENS, self._key, {"audience": AUDIENCE}), self.server).get("token")
+                if not isinstance(given, str) or not given:
+                    raise _not_the_platform(self.server)
+                self._token = given
             try:
                 return self._open(self.url + path, self._token)
             except LabError as e:
@@ -121,9 +131,27 @@ class Service:
                 self._token = ""
         raise AssertionError  # not reached
 
-    def get(self, path: str) -> Any:
-        with self.open(path) as resp:
-            return json.loads(resp.read())
+    def get(self, path: str) -> dict[str, Any]:
+        return _json(self.open(path), self.url)
+
+
+def _json(resp: Any, where: str) -> dict[str, Any]:
+    """An answer's JSON object. A page, or an answer that broke off, is said as what it is."""
+    try:
+        with resp:
+            data = json.loads(resp.read())
+    except (OSError, http.client.HTTPException) as e:
+        raise LabError("UNREACHABLE", f"the answer of {where} broke off ({type(e).__name__}); try again") from e
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise _not_the_platform(where)
+    return data
+
+
+def _not_the_platform(where: str) -> LabError:
+    return LabError("NOT_THE_PLATFORM", f"{where} answered with something else than the platform does: is the address in your "
+                    "sign-in right?")
 
 
 def find(service: Service, what: Asked) -> dict[str, Any]:
@@ -148,11 +176,19 @@ def find(service: Service, what: Asked) -> dict[str, Any]:
     return {"records": list(records.values()), "withheld": withheld}
 
 
+# What Windows keeps for itself, or changes, in a file's name.
+_WINDOWS_KEEPS = re.compile(r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$|[<>:\"|?*\x00-\x1f]|[. ]$", re.IGNORECASE)
+WINDOWS = sys.platform == "win32"
+
+
 def _inside(folder: Path, name: str) -> Path:
-    """``name`` in ``folder``: a record's file names are relative paths, and one that is not is not written."""
+    """``name`` in ``folder``: a record's file names are relative paths, and one that is not is not written, nor one that
+    Windows would write somewhere else."""
     parts = name.split("/")
     if name.startswith("/") or "\\" in name or ":" in name or any(p in ("", ".", "..") for p in parts):
-        raise LabError("BAD_NAME", f"the record names a file {name!r}, which is no path inside it; it is not written")
+        raise LabError("BAD_NAME", f"the record gives the name {name!r}, which is no path inside its folder; it is not written")
+    if WINDOWS and any(_WINDOWS_KEEPS.search(p) for p in parts):
+        raise LabError("BAD_NAME", f"Windows cannot write a file named {name!r}; fetch it on another computer")
     return folder.joinpath(*parts)
 
 
@@ -170,7 +206,10 @@ def fetch(service: Service, record: dict[str, Any], file: dict[str, Any], to: Pa
     target = _inside(to, file["name"])
     if target.is_file() and target.stat().st_size == file["bytes"] and _sha256(target) == file["sha256"]:
         return target, False
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise LabError("NOT_WRITTEN", f"{file['name']}: {e}") from e
     part = target.with_name(target.name + ".part")
     seen = hashlib.sha256()
     path = "/".join(quote(p, safe="") for p in file["name"].split("/"))
@@ -182,11 +221,22 @@ def fetch(service: Service, record: dict[str, Any], file: dict[str, Any], to: Pa
         if seen.hexdigest() != file["sha256"]:
             raise LabError("DAMAGED", f"{file['name']} did not arrive whole (its SHA-256 is not the record's); try again")
         part.replace(target)
+    except http.client.HTTPException as e:
+        raise LabError("DAMAGED", f"{file['name']} did not arrive whole (the connection broke off); try again") from e
     except OSError as e:
         raise LabError("NOT_WRITTEN", f"{file['name']}: {e}") from e
     finally:
         part.unlink(missing_ok=True)
     return target, True
+
+
+def _on_disk(path: Path) -> tuple[int, int] | None:
+    """Which file this is to the disk, whatever its name is written like; None when there is none."""
+    try:
+        at = path.stat()
+    except OSError:
+        return None
+    return at.st_dev, at.st_ino
 
 
 def _size(n: int) -> str:
@@ -202,6 +252,10 @@ def _at_the_lab(record: dict[str, Any]) -> str:
     return f"kept at the lab, on its computer, in the record's folder {record['record']}"
 
 
+def _others(withheld: int) -> str:
+    return f"{withheld} more: not yours to open (whoever made the run can, and an administrator of the organization)"
+
+
 def _show(found: dict[str, Any], what: str) -> None:
     here = [f for r in found["records"] for f in r["files"] if not f.get("kept_at_lab")]
     for r in found["records"]:
@@ -211,8 +265,7 @@ def _show(found: dict[str, Any], what: str) -> None:
             where = f"  {_at_the_lab(r)}" if f.get("kept_at_lab") else ""
             print(f"  {f['name']:<{width}}  {_size(f['bytes']):>9}  sha256 {f['sha256'][:16]}{where}")
     if found["withheld"]:
-        print(f"{found['withheld']} more: not yours to open (whoever made the run can, and an administrator of the "
-              "organization)")
+        print(_others(found["withheld"]))
     if here:
         print(f"{len(here)} file{'s' if len(here) != 1 else ''}, {_size(sum(f['bytes'] for f in here))}. Get all: qupai-lab "
               f"readings {what} --get   Some: --get NAME … ('data/*' too)")
@@ -242,8 +295,8 @@ def main(what: str, get: list[str] | None, to: str | None, as_json: bool) -> int
         if found["withheld"]:
             raise LabError("FORBIDDEN", "the readings are in QuPai, and not yours to open: whoever made the run can, and an "
                            "administrator of the organization")
-        raise LabError("NOT_HERE_YET", "QuPai has no readings of it. The lab's computer sends a session's record when the "
-                       "session has ended; if it is offline, it sends it once it is back")
+        raise LabError("NOT_HERE_YET", "QuPai has no readings of it, or you have no role at its lab. The lab's computer sends a "
+                       "session's record when the session has ended; if it is offline, it sends it once it is back")
     if get is None:
         if as_json:
             print(json.dumps(found, ensure_ascii=False, indent=2))
@@ -256,7 +309,10 @@ def main(what: str, get: list[str] | None, to: str | None, as_json: bool) -> int
     if not picked:
         raise LabError("NO_SUCH_FILE", f"no file of these readings is named {' or '.join(get)}; list them with qupai-lab "
                        f"readings {what}")
+    if found["withheld"]:
+        print(_others(found["withheld"]), file=sys.stderr)
     out, failed = [], 0
+    written: dict[tuple[int, int] | None, str] = {}
     for r, f in picked:
         entry = {"record": r["record"], "name": f["name"], "bytes": f["bytes"], "sha256": f["sha256"]}
         if f.get("kept_at_lab"):
@@ -264,7 +320,13 @@ def main(what: str, get: list[str] | None, to: str | None, as_json: bool) -> int
             print(f"{f['name']}: {_at_the_lab(r)}", file=sys.stderr)
         else:
             try:
-                path, new = fetch(service, r, f, base / r["record"])
+                folder = _inside(base, str(r["record"]))
+                # Two names that this disk takes for one (A.json and a.json): the second would take the first one's place.
+                there = _on_disk(_inside(folder, f["name"]))
+                if there is not None and there in written:
+                    raise LabError("BAD_NAME", f"this disk takes {f['name']} and {written[there]} for one file; it is not written")
+                path, new = fetch(service, r, f, folder)
+                written[_on_disk(path)] = f["name"]
                 entry["path"] = str(path)
                 if not as_json:
                     print(f"{path}  {_size(f['bytes'])}{'' if new else '  (was here)'}")

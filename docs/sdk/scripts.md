@@ -145,6 +145,7 @@ s-20261122T021118Z-5c1e  frequency response  (signal-bench, 2026-11-22T02:11:18Z
 ```
 
 - The run is its folder (or its `manifest.json`), a live run's id, or a session's id from a manifest (`machines[].session`).
+- Your key goes to the address your sign-in names and nowhere else, also when that address sends the call on.
 - `--get` writes them to `data/raw/readings/<record>/` in the run's folder, which a project does not commit; `--to`
   names another folder. Each file is checked against its SHA-256, and one that is there already is not fetched again.
 - You get what the lab's Runs page shows you: your own runs, or everybody's when you are an administrator of the
