@@ -269,6 +269,14 @@ def careful_opener() -> Opener:
     return urllib.request.build_opener(_SameHost).open
 
 
+def error_body(e: urllib.error.HTTPError) -> bytes:
+    """What a refusal says; nothing when it broke off in the middle: its status is known all the same."""
+    try:
+        return e.read() if e.fp is not None else b""
+    except (OSError, http.client.HTTPException):
+        return b""
+
+
 def moved(url: str, status: int, headers: Any, method: str = "GET") -> LabError:
     """A redirect that was not followed: where it leads, and that nothing was done. To a call that changes something, 303
     means by HTTP "done, the result is over there": then nobody knows."""
@@ -333,7 +341,7 @@ def lab_access(server: str, key: str, unix_socket: str | None, opener: Opener, p
                 raw, status, answered = resp.read(), resp.status, resp.headers
                 content_type = resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as e:
-            raw, status, answered = (e.read() if e.fp is not None else b""), e.code, e.headers
+            raw, status, answered = error_body(e), e.code, e.headers
             content_type = e.headers.get("Content-Type", "") if e.headers else ""
             retry_after = e.headers.get("Retry-After") if e.headers else None
         except (OSError, http.client.HTTPException) as e:  # URLError is an OSError; an answer that broke off is none
