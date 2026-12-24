@@ -2,23 +2,23 @@
 
 ## [0.10.0](https://github.com/QuSpect/qupai-lab-plugin/compare/sdk-v0.9.0...sdk-v0.10.0) (2026-12-24)
 
+`pip install --upgrade qupai-lab` brings it. A QuPai sandbox has a version of its own.
 
-### Features
+**New: a run's raw readings on your own computer**
 
-* **sdk:** qupai-lab readings lists and fetches a run's raw readings ([#26](https://github.com/QuSpect/qupai-lab-plugin/issues/26)) ([b314e78](https://github.com/QuSpect/qupai-lab-plugin/commit/b314e786a166d2d15581a649bd6e01b919b0616e))
+- `qupai-lab readings RUN` lists what the lab's computer kept of a run: every call with its full answer. RUN is the
+  run's folder, a live run's id or a session's id. `--get` fetches the files, all or some, and checks each one against
+  its checksum.
+- It works with your own `qupai` sign-in and shows what the lab's Runs page shows you. In a project's sandbox there is
+  no such sign-in; there it says which page to open.
 
+**Repairs**
 
-### Bug Fixes
-
-* **sdk:** an answer that breaks off says what is known ([#28](https://github.com/QuSpect/qupai-lab-plugin/issues/28)) ([3e5c655](https://github.com/QuSpect/qupai-lab-plugin/commit/3e5c6555a85bbb67362d259839dc8eeef8374979))
-* **sdk:** calls stay at the address of the sign-in ([#27](https://github.com/QuSpect/qupai-lab-plugin/issues/27)) ([23dd81d](https://github.com/QuSpect/qupai-lab-plugin/commit/23dd81d87f0b7fb00e1cecb83b6bb330b8851dab))
-
-
-### Documentation
-
-* a front page that says who can work a lab directly, and the Lab SDK's reference as pages ([422ba99](https://github.com/QuSpect/qupai-lab-plugin/commit/422ba993199b483038e8f281784eab68ebf216f2))
-* README and pages to the platform's documentation standard ([e052ffa](https://github.com/QuSpect/qupai-lab-plugin/commit/e052ffaa51f3db4b020131bcd21c209a60310bfa))
-* the examples and the changelog name no real lab ([14194fd](https://github.com/QuSpect/qupai-lab-plugin/commit/14194fd9d4dac10998663718166dc02e65a477d8))
+- **Calls stay at the address you signed in to.** The SDK follows a redirect only on the same host, so your key goes
+  nowhere else. Any other redirect is the new error `MOVED`, which says where it leads.
+- **When an answer breaks off, the error says what is known:** whether the call was not sent, or may have been done
+  and is worth a look before you send it again. A question is asked again by itself, a call that changes something is
+  not.
 
 ## 0.9.0
 
