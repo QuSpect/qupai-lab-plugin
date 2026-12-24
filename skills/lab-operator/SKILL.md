@@ -78,7 +78,9 @@ it with SIGTERM, never SIGKILL.
 **A live run holds its bench as its own session.** A session whose purpose is `run <id>` is a live run a member
 approved in QuPai, running on that bench now: not someone's forgotten session, and not a run still waiting. Never end
 it (`end_session` on it, with configure) and never tell the user to release it from the bench page: that stops the
-run, which then fails. Wait for the bench, or tell the user they can cancel the run in QuPai.
+run, which then fails. Wait for the bench, or tell the user they can cancel the run in QuPai. When `end_session` answers
+`NOT_FOUND` with a `session_id`, a run or another script of the same user holds the machine: pass that id only when the
+user asks you to stop that work.
 
 ## When a call is refused
 
