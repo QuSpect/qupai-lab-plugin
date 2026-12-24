@@ -181,3 +181,33 @@ def test_outside_a_run_nothing_is_printed_on_stdout(lab: Lab, fake: FakeInstruCo
     with lab.machine("signal-bench-sim") as m:
         m.role("dg822_pro_usb").write("set_output", channel=1, on=True)
     assert capsys.readouterr().out == ""
+
+
+def test_the_last_block_of_a_script_is_the_one_that_leaves(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lab knows a script's process and not its blocks: one that ends inside another would take it along."""
+    fake.taken = True
+    left = lambda: len(fake.calls("POST", "/v1/machines/bench/sessions/leave"))  # noqa: E731
+    lab, other = (run_lab(fake, tmp_path / n, monkeypatch, "bench") for n in ("a", "b"))
+    with lab.machine("signal-bench"):
+        with other.machine("signal-bench"):
+            pass
+        assert left() == 0
+    assert left() == 1
+    with lab.machine("signal-bench"):
+        pass
+    assert left() == 2
+
+
+def test_each_process_says_which_it_is(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = run_lab(fake, tmp_path, monkeypatch, "bench")
+    lab.request("GET", "/v1/machines")
+    monkeypatch.setattr("os.getpid", lambda: 4242)  # a child that was forked
+    lab.request("GET", "/v1/machines")
+    first, second = (s.headers["User-Agent"] for s in fake.seen[-2:])
+    said = re.compile(r"\bqupai-lab/\S+ \(process ([0-9a-z-]{4,64})\)")  # as InstruCore reads it (api/deps.py)
+    assert said.search(first) and said.search(second) and first != second
+    assert second.endswith("-1092)")

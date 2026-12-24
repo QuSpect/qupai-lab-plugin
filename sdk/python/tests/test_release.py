@@ -15,7 +15,7 @@ from test_direct import KEY, SIM, access, door_path, platform, root, sign_in, un
 from qupai_lab import Lab, LabError, direct
 from qupai_lab.cli import main, released_text
 
-END = "/v1/machines/bench/sessions/end"
+END = "/v1/machines/bench/sessions/end?session_id=s_left"  # the session seen, by its name
 
 
 def _held_by(fake: FakeInstruCore, key: str, name: str = "Ada", client_id: str = "qupai:t:u", **more: Any) -> None:
@@ -174,7 +174,7 @@ def test_the_command_releases_on_a_direct_lab(platform: FakeInstruCore, tmp_path
     assert capsys.readouterr().out.startswith("Ended your session on bench (")
     assert [s.full_path for s in platform.seen] == [
         "/v1/me/lab-access", "/rest/lab-sim/v1/machines/bench", "/rest/lab-sim/v1/machines/bench/reference",
-        "/rest/lab-sim/v1/machines/bench/sessions/end"]
+        "/rest/lab-sim" + END]
     assert all(s.headers["Authorization"] == f"Bearer {KEY}" for s in platform.seen)
 
 
@@ -188,5 +188,5 @@ def test_on_a_workstation_release_goes_through_the_door(platform: FakeInstruCore
     _held_by(platform, KEY)
     lab = Lab.from_qupai("sim", runs=False)
     assert lab.release("signal-bench")["reason"] == "released"
-    assert platform.seen[-1].full_path == "/rest/lab-sim/v1/machines/bench/sessions/end"
+    assert platform.seen[-1].full_path == "/rest/lab-sim" + END
     assert platform.seen[-1].headers["Host"] == "qupai.example"

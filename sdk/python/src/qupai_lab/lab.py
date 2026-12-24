@@ -10,6 +10,7 @@ import importlib.metadata
 import json
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -43,7 +44,8 @@ SAY_EVERY_S = 30.0
 # The calls that may be sent again whatever became of the first (``pace``): an instrument's read and check ops, a
 # session's start, renewal and end. GET (the machine list, a machine, a queue request, a reference) and withdrawing
 # a queue request (DELETE) are too.
-_REPEATABLE_POST = re.compile(r"/v1/instruments/[^/]+/(?:read|check)/[^/]+|/v1/machines/[^/]+/sessions(?:/renew|/end)?")
+_REPEATABLE_POST = re.compile(r"/v1/instruments/[^/]+/(?:read|check)/[^/]+|/v1/machines/[^/]+/sessions(?:/renew|/end(?:\?session_id=[^&]*)?)?")
+_SEED = secrets.token_hex(8)  # this program's; a child that was forked has it too, and a number of its own (_process)
 _REPEATABLE_DELETE = re.compile(r"/v1/session-requests/[^/]+")
 # An instrument's op call: what a run's ``calls`` counts (``Lab.request`` and ``Instrument`` alike).
 _OP_CALL = re.compile(r"/v1/instruments/[^/?]+/(?:read|write|check)/[^/?]+(?:\?.*)?")
@@ -382,7 +384,7 @@ class Lab:
         headers = {
             "Authorization": f"Bearer {self._key}",
             "Accept": "application/json",
-            "User-Agent": f"qupai-lab/{__version__}",
+            "User-Agent": f"qupai-lab/{__version__} (process {_process()})",
         }
         if body:
             headers["Content-Type"] = "application/json"
@@ -728,9 +730,13 @@ class Lab:
             raise LabError("NOT_YOURS", f"{name} is {who}: not your session. Only its holder ends it, or the lab's "
                            "admin from the bench's page", {"machine": name, "session": session})
         body = {"reason": (f"qupai-lab release: {reason}" if reason else "qupai-lab release")[:256]}
+        # The session seen, by its name: the lab (InstruCore 0.91.0) ends one that another piece of your work uses, a run
+        # or a script, only when it is named, and never the one that came after it. An older lab ignores the name.
+        named = str((seen.get("session") or {}).get("session_id") or "")
+        end = f"/v1/machines/{_seg(internal)}/sessions/end" + (f"?session_id={_seg(named)}" if named else "")
         try:
             with stop.shielded():  # a signal now waits until the session has ended
-                ended = self._request("POST", f"/v1/machines/{_seg(internal)}/sessions/end", body, force=True).data
+                ended = self._request("POST", end, body, force=True).data
         except LabError as e:
             if e.code == "NOT_FOUND":
                 _say(f"the session on {name} had already ended")
@@ -843,6 +849,16 @@ def _find(items: list[dict[str, Any]], target: str) -> dict[str, Any] | None:
     return next((x for x in items if target in (x.get("id"), x.get("public_id"))), None)
 
 
+_borrowed: dict[tuple[Any, ...], list[Any]] = {}  # Machine._borrow: how many open blocks, and whether one used it
+_borrowed_lock = threading.Lock()
+
+
+def _process() -> str:
+    """Which process this is, for the lab: it tells one person's scripts on one computer apart by it (InstruCore 0.91.0).
+    It says nothing of the computer or the person, and is another one each time a script runs."""
+    return f"{_SEED}-{os.getpid():x}"
+
+
 class Machine:
     """A machine of the lab, as ``lab.machine(id)`` gives it. ``with`` holds a simulated one, and inside a live
     run the run's live machine."""
@@ -863,6 +879,7 @@ class Machine:
         self._as_run = False  # the live machine is held for the live run this script is
         self._before: str | None = None  # a lab worked directly: the live machine's session when the block began
         self._wrote = False  # this block changed something on the machine
+        self._borrows: tuple[Any, ...] | None = None  # it works in a session it did not begin (_borrow)
         self._forwarders: dict[str, Forwarder] = {}  # m.moku(): one local stand-in per Moku device
         # The session held: since when (as the lab says, and on this clock), its longest time and idle limit.
         self._held_since: datetime | None = None
@@ -905,6 +922,7 @@ class Machine:
         self._as_run = live and self.lab._is_run_machine(machine)
         if live and not self._as_run and not self.lab.direct:
             self._use(machine)  # not held: the member or the conversation holds a live machine
+            self._borrow()
             self.lab._used(self, held=False)
             return self
         if live and not self._as_run:  # worked directly: the person's own session, unless they hold one already
@@ -928,10 +946,8 @@ class Machine:
     ) -> None:
         try:
             ended = "qupai-lab: the script's block raised" if kind else "qupai-lab: the script's block ended"
-            borrowed = not self.held and self.kind == "live" and (self._wrote or bool(self._forwarders))
             self.release(reason=self._reason(ended), quiet=kind is not None)
-            if borrowed and self._ended is None:
-                self._leave()  # what it changed was in the member's or the conversation's session
+            self._give_back(self._wrote or bool(self._forwarders))
             self._end_put_back()
         finally:
             self._exited = True
@@ -962,7 +978,7 @@ class Machine:
         if getattr(self, "taken", False):
             whose = "the run used its member's own session" if self._as_run else "it was your session before the block"
             _say(f"{self.public_id or self.id} stays held: {whose}")
-            self._leave()
+            self._give_back(True)  # asking for the machine told the lab that this script uses the session
             self._tell_held(False)
             return None
         try:
@@ -983,11 +999,34 @@ class Machine:
                 self.lab._tell_calls()
             self._tell_held(False)
 
+    def _borrow(self) -> None:
+        """This block works in a session it did not begin: the member's own, or the conversation's. Counted for this
+        process, since the lab knows a process and not its blocks: only the last one that ends says that it leaves."""
+        self._borrows = (_process(), self.lab.url, self.lab.unix_socket, self.lab._key, self.id)
+        with _borrowed_lock:
+            _borrowed.setdefault(self._borrows, [0, False])[0] += 1
+
+    def _give_back(self, used: bool) -> None:
+        """This block has finished with the session it did not begin; ``used``: the lab was told, or saw, that this
+        script uses it."""
+        key, self._borrows = self._borrows, None
+        if key is None:
+            return
+        with _borrowed_lock:
+            mine = _borrowed[key]
+            mine[0] -= 1
+            mine[1] = mine[1] or used
+            last = mine[0] <= 0
+            if last:
+                del _borrowed[key]
+        if last and mine[1] and self._ended is None:
+            self._leave()
+
     def _leave(self) -> None:
-        """Tells the lab that this block has finished with a session it did not begin (``sessions/leave``, InstruCore
+        """Tells the lab that this process has finished with a session it did not begin (``sessions/leave``, InstruCore
         0.91.0): the session stays, and the member's other work, a script after this run or a run after this script,
         need not wait for its idle time. Asked once, and no error of the script's: an older lab has no such call, and a
-        lab that does not hear it stops counting the block after that time."""
+        lab that does not hear it stops counting this process after that time."""
         if self.id is None:
             return
         try:
@@ -1107,6 +1146,8 @@ class Machine:
                 # theirs, and stays held when the block ends.
                 if self._before and self.session.get("session_id") == self._before:
                     self.taken = True
+                if self.taken and self._borrows is None:
+                    self._borrow()
                 self._held_at = time.monotonic()
                 self._held_since = _parse_time(self.session.get("started_at"))
                 self._max_s = _seconds(self.session.get("max_expires_in_s"))
