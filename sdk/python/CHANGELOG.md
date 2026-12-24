@@ -1,5 +1,25 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## [0.10.0](https://github.com/QuSpect/qupai-lab-plugin/compare/sdk-v0.9.0...sdk-v0.10.0) (2026-12-24)
+
+
+### Features
+
+* **sdk:** qupai-lab readings lists and fetches a run's raw readings ([#26](https://github.com/QuSpect/qupai-lab-plugin/issues/26)) ([b314e78](https://github.com/QuSpect/qupai-lab-plugin/commit/b314e786a166d2d15581a649bd6e01b919b0616e))
+
+
+### Bug Fixes
+
+* **sdk:** an answer that breaks off says what is known ([#28](https://github.com/QuSpect/qupai-lab-plugin/issues/28)) ([3e5c655](https://github.com/QuSpect/qupai-lab-plugin/commit/3e5c6555a85bbb67362d259839dc8eeef8374979))
+* **sdk:** calls stay at the address of the sign-in ([#27](https://github.com/QuSpect/qupai-lab-plugin/issues/27)) ([23dd81d](https://github.com/QuSpect/qupai-lab-plugin/commit/23dd81d87f0b7fb00e1cecb83b6bb330b8851dab))
+
+
+### Documentation
+
+* a front page that says who can work a lab directly, and the Lab SDK's reference as pages ([422ba99](https://github.com/QuSpect/qupai-lab-plugin/commit/422ba993199b483038e8f281784eab68ebf216f2))
+* README and pages to the platform's documentation standard ([e052ffa](https://github.com/QuSpect/qupai-lab-plugin/commit/e052ffaa51f3db4b020131bcd21c209a60310bfa))
+* the examples and the changelog name no real lab ([14194fd](https://github.com/QuSpect/qupai-lab-plugin/commit/14194fd9d4dac10998663718166dc02e65a477d8))
+
 ## 0.9.0
 
 On a person's own linked computer (`qupai link`, the `qupai` command from its release after v0.8.42) the link's
