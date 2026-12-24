@@ -3,6 +3,7 @@ queue, any other live machine is not, and the run's points are ``QUPAI_METRIC`` 
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -95,7 +96,7 @@ def test_a_run_that_took_its_members_own_session_leaves_it_held(
     assert len(fake.calls("POST", "/v1/machines/bench/sessions/leave")) == 1
 
 
-@pytest.mark.parametrize("status, code", [(404, "NOT_FOUND"), (405, "METHOD_NOT_ALLOWED"), (503, "UNAVAILABLE")])
+@pytest.mark.parametrize("status, code", [(404, "NOT_FOUND"), (405, "METHOD_NOT_ALLOWED"), (422, "INVALID_ARGS")])
 def test_a_lab_that_knows_no_leaving_changes_nothing(
     fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, code: str
 ) -> None:
@@ -108,6 +109,21 @@ def test_a_lab_that_knows_no_leaving_changes_nothing(
         assert m.taken
     assert not m.held and slept == []  # asked once, and the script ends as it would have
     assert len(fake.calls("POST", "/v1/machines/bench/sessions/leave")) == 1
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_leaving_is_said_again_when_the_platform_was_busy(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    fake.taken = True
+    fake.respond("POST", "/v1/machines/bench/sessions/leave", status, {"error": {"code": "RATE", "message": "later"}},
+                 headers={"Retry-After": "1"})
+    lab = run_lab(fake, tmp_path, monkeypatch, "bench")
+    slept: list[float] = []
+    lab._sleep = slept.append
+    with lab.machine("signal-bench"):
+        pass
+    assert slept and len(fake.calls("POST", "/v1/machines/bench/sessions/leave")) == 2
 
 
 def test_the_projects_code_leaves_the_conversations_session_only_when_it_changed_something(
@@ -211,3 +227,63 @@ def test_each_process_says_which_it_is(
     said = re.compile(r"\bqupai-lab/\S+ \(process ([0-9a-z-]{4,64})\)")  # as InstruCore reads it (api/deps.py)
     assert said.search(first) and said.search(second) and first != second
     assert second.endswith("-1092)")
+
+
+def test_a_write_that_failed_at_the_instrument_was_a_use(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = run_lab(fake, tmp_path, monkeypatch, "other-bench")
+    fake.sessions["bench"] = fake._session("bench", "by hand", "someone")
+    monkeypatch.setattr(fake, "_not_holding", lambda *_: None)
+    write = "/v1/instruments/dg822_pro_usb/write/set_waveform"
+    left = lambda: len(fake.calls("POST", "/v1/machines/bench/sessions/leave"))  # noqa: E731
+    for status, code, told in ((403, "APPROVAL_REQUIRED", 0), (502, "DEVICE_ERROR", 1)):
+        fake.respond("POST", write, status, {"error": {"code": code, "message": "no"}})
+        with lab.machine("signal-bench") as m:
+            with pytest.raises(LabError):
+                m.role("dg822_pro_usb").write("set_waveform", channel=1, frequency_hz=1000)
+        assert left() == told
+
+
+def test_a_child_forked_inside_a_block_works_in_that_block(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lab is told by the process that opened the block, and the child's calls are the block's: nothing of the child
+    is left behind."""
+    fake.taken = True
+    lab = run_lab(fake, tmp_path, monkeypatch, "bench")
+    with lab.machine("signal-bench") as m:
+        gen = m.role("dg822_pro_usb")
+        gen.write("set_waveform", channel=1, frequency_hz=1000)
+        with monkeypatch.context() as child:
+            child.setattr("os.getpid", lambda: 4242)
+            gen.write("set_waveform", channel=1, frequency_hz=1000)
+            # The child falls out of its parent's block: a copy of the block and of the count, as a fork makes them.
+            count = {k: list(v) for k, v in lab_module._borrowed.items()}
+            child.setattr(lab_module, "_borrowed", count)
+            copy.copy(m)._give_back(True)
+            assert count == {} and not fake.calls("POST", "/v1/machines/bench/sessions/leave")
+            with lab.machine("signal-bench"):  # a block of the child's own: it says so itself
+                pass
+        child_left = fake.calls("POST", "/v1/machines/bench/sessions/leave")
+        assert len(child_left) == 1 and child_left[0].headers["User-Agent"].endswith("-1092)")
+    left = fake.calls("POST", "/v1/machines/bench/sessions/leave")
+    writes = [s.headers["User-Agent"] for s in fake.calls("POST", "/v1/instruments/")]
+    assert len(left) == 2 and left[1].headers["User-Agent"] == writes[0]  # the parent, as its block ends
+    assert len(set(writes)) == 1 and not writes[0].endswith("-1092)")
+
+
+@pytest.mark.parametrize("because, says", [
+    ("in_use", "another script or run of yours is still using the session"),
+    ("call_running", "a call of this script is still running there"),
+    ("borrowed", "the session there now is one you hold yourself"),
+])
+def test_a_block_whose_session_goes_on_says_why_the_machine_stays_held(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    because: str, says: str
+) -> None:
+    lab = run_lab(fake, tmp_path, monkeypatch, "bench")
+    with lab.machine("signal-bench") as m:
+        fake.respond("POST", "/v1/machines/bench/sessions/end", 200,
+                     {"left": True, "because": because, "session_id": "s_1"})
+    assert not m.held and f"stays held: {says}" in capsys.readouterr().err

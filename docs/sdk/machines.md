@@ -66,7 +66,12 @@ end (a signal the script ignores stays ignored). Only the main thread installs t
 A script, or a live run, on a machine that you hold already works in your session and leaves it held at the end. From
 InstruCore 0.91.0 a run and your own script never work in one session at the same time: the later one waits. As the last
 block of your script on that machine ends, the SDK tells the lab that it has finished (`sessions/leave`), so the other goes
-on at once. A script that was killed says nothing; the lab stops counting it after the session's idle limit.
+on at once. A script that was killed says nothing; the lab stops counting it after the session's idle limit. What a child
+process does in a block of its parent (`multiprocessing`, `os.fork`) counts for that block, and is over when the block ends:
+wait for the children inside it.
+
+Two of your own scripts can still work in one session. When one of them ends, the session goes on for the other, and the SDK
+says that the machine stays held.
 
 ## A session left held
 
@@ -86,8 +91,9 @@ machine then goes to the next in its queue. Stop the script that holds it first,
 session is ended under it is refused at its next call and stops. A free machine, or a session that ended just
 before, is said on stderr and is not an error (exit 0).
 
-The command ends the session it saw, by its name: from InstruCore 0.91.0 the lab ends a session that a live run or
-another script of yours is using only when it is named, so that a script's own clean-up never stops the other.
+The command ends the session it saw, by its name, whoever of yours is using it. A script's own clean-up names none: from
+InstruCore 0.91.0 the lab then ends the session only when no other script or run of yours still works in it, and never one
+that the script has no part in.
 
 Only your own session: one your account holds, from any of your scripts, conversations or keys. Another's is
 refused (`NOT_YOURS`, naming its holder as the lab may, exit 1); only they end it, or the lab's admin from the
