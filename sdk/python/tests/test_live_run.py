@@ -91,6 +91,37 @@ def test_a_run_that_took_its_members_own_session_leaves_it_held(
         assert m.held and m.taken
     assert fake.calls("POST", "/v1/machines/bench/sessions/end") == []
     assert "stays held" in capsys.readouterr().err
+    # The lab is told that the run has finished with it, so the member's own script need not wait
+    assert len(fake.calls("POST", "/v1/machines/bench/sessions/leave")) == 1
+
+
+@pytest.mark.parametrize("status, code", [(404, "NOT_FOUND"), (405, "METHOD_NOT_ALLOWED"), (503, "UNAVAILABLE")])
+def test_a_lab_that_knows_no_leaving_changes_nothing(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, code: str
+) -> None:
+    fake.taken = True
+    fake.respond("POST", "/v1/machines/bench/sessions/leave", status, {"error": {"code": code, "message": "no"}})
+    lab = run_lab(fake, tmp_path, monkeypatch, "bench")
+    slept: list[float] = []
+    lab._sleep = slept.append
+    with lab.machine("signal-bench") as m:
+        assert m.taken
+    assert not m.held and slept == []  # asked once, and the script ends as it would have
+    assert len(fake.calls("POST", "/v1/machines/bench/sessions/leave")) == 1
+
+
+def test_the_projects_code_leaves_the_conversations_session_only_when_it_changed_something(
+    fake: FakeInstruCore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = run_lab(fake, tmp_path, monkeypatch, "other-bench")
+    fake.sessions["bench"] = fake._session("bench", "by hand", "someone")
+    with lab.machine("signal-bench") as m:
+        m.role("dg822_pro_usb").read("get_output", channel=1)
+    assert fake.calls("POST", "/v1/machines/") == []
+    monkeypatch.setattr(fake, "_not_holding", lambda *_: None)  # the holder allowed the change
+    with lab.machine("signal-bench") as m:
+        m.role("dg822_pro_usb").write("set_waveform", channel=1, frequency_hz=1000)
+    assert [c.path for c in fake.calls("POST", "/v1/machines/")] == ["/v1/machines/bench/sessions/leave"]
 
 
 def test_a_live_machine_that_is_not_the_runs_is_not_held(

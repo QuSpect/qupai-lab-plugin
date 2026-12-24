@@ -862,6 +862,7 @@ class Machine:
         self._entry: int | None = None  # this block's line in the run's manifest
         self._as_run = False  # the live machine is held for the live run this script is
         self._before: str | None = None  # a lab worked directly: the live machine's session when the block began
+        self._wrote = False  # this block changed something on the machine
         self._forwarders: dict[str, Forwarder] = {}  # m.moku(): one local stand-in per Moku device
         # The session held: since when (as the lab says, and on this clock), its longest time and idle limit.
         self._held_since: datetime | None = None
@@ -927,7 +928,10 @@ class Machine:
     ) -> None:
         try:
             ended = "qupai-lab: the script's block raised" if kind else "qupai-lab: the script's block ended"
+            borrowed = not self.held and self.kind == "live" and (self._wrote or bool(self._forwarders))
             self.release(reason=self._reason(ended), quiet=kind is not None)
+            if borrowed and self._ended is None:
+                self._leave()  # what it changed was in the member's or the conversation's session
             self._end_put_back()
         finally:
             self._exited = True
@@ -958,6 +962,7 @@ class Machine:
         if getattr(self, "taken", False):
             whose = "the run used its member's own session" if self._as_run else "it was your session before the block"
             _say(f"{self.public_id or self.id} stays held: {whose}")
+            self._leave()
             self._tell_held(False)
             return None
         try:
@@ -977,6 +982,20 @@ class Machine:
             if self.lab.run_id:
                 self.lab._tell_calls()
             self._tell_held(False)
+
+    def _leave(self) -> None:
+        """Tells the lab that this block has finished with a session it did not begin (``sessions/leave``, InstruCore
+        0.91.0): the session stays, and the member's other work, a script after this run or a run after this script,
+        need not wait for its idle time. Asked once, and no error of the script's: an older lab has no such call, and a
+        lab that does not hear it stops counting the block after that time."""
+        if self.id is None:
+            return
+        try:
+            with stop.shielded():
+                self.lab._request("POST", f"/v1/machines/{_seg(self.id)}/sessions/leave", {}, record=False, force=True,
+                                  retry=False)
+        except LabError:
+            pass
 
     def renew(self) -> dict[str, Any]:
         """Restarts the held session's time limit, unless someone waits for the machine (``QUEUE_WAITING``).
@@ -1593,6 +1612,7 @@ class Instrument:
         """Calls the write op ``op`` in the machine's session and answers its result (often None). The lab
         checks its limits first: a refusal raises ``LabError`` and nothing reaches the instrument."""
         result = self._call("write", op, args, unwrap=True)
+        self.machine._wrote = True
         lab = self.machine.lab
         lab._writes.append(_changes.Write(self.role, op, dict(args), self.machine.public_id or self.machine.target))
         return result
