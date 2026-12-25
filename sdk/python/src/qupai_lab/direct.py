@@ -51,7 +51,7 @@ LINK_SOCKET = ("qupai", "link", "lab.sock")
 LINK_PROBE_S = 0.5
 LAB_ACCESS = "/v1/me/lab-access"
 TIMEOUT_S = 30.0
-ASK_HINT = 'for any other lab, ask its agent: qupai ask -lab <lab> "…" (or the ask tool of qupai mcp)'
+ASK_HINT = 'for any other lab, ask its agent: qupai ask <lab> "…" (or the ask tool of qupai mcp)'
 
 Opener = Callable[..., Any]  # urllib.request.urlopen, or an opener's open: (request, timeout=…) → response
 _sleep: Callable[[float], None] = time.sleep  # how lab_access waits for the platform (tests give their own)

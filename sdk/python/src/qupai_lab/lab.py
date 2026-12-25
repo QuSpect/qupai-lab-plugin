@@ -260,7 +260,7 @@ class Lab:
         call goes through the workstation's door (``QUPAI_WORKSTATION_LAB_SOCKET``, else
         ``/Library/QuPai/workstation/lab.sock`` when it exists). A lab the person may not work directly raises
         ``LabError`` ``NO_DIRECT_ACCESS``, naming the labs they may: for the others, the lab's agent is the way
-        (``qupai ask -lab <lab>``). ``record`` and ``runs`` as for ``from_env``.
+        (``qupai ask <lab>``). ``record`` and ``runs`` as for ``from_env``.
 
         ``machine()`` of such a Lab holds a live machine too, as the person's own session (the lab checks their role
         on the bench and its limits), so the same experiment code runs here and as a live run in a QuPai sandbox."""
