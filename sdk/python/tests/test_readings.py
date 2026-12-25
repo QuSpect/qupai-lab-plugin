@@ -16,6 +16,7 @@ from qupai_lab import config, direct, readings
 from qupai_lab.cli import main
 
 KEY = "qpk_person_secret_0123456789"
+PROJECT_KEY = "qpk_project_secret_0123456789"
 RUN = "0193a1b2-0000-7000-8000-000000000001"
 CALLS, TRACE = b'{"op": "read", "ok": true}\n', bytes(range(256)) * 9000
 
@@ -39,6 +40,8 @@ class Platform:
         self.token: dict[str, Any] | None = None  # the token door's answer, where it is not a token
         self.cut, self.page = "", False
         self.expire_after: int | None = None  # calls after which the first token is no longer taken
+        self.jobs: list[dict[str, Any]] = []  # what the list of runs has, the newest first
+        self.of_projects: int | str = 201  # how a project's key is answered: a token, or this status ("old": Lab runs refuses it)
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -63,7 +66,13 @@ class Platform:
                     self.send_header("Location", fake.redirect[1])
                     self.send_header("Content-Length", "0")
                     return self.end_headers()
-                assert self.headers["Authorization"] == f"Bearer {KEY}" and asked == {"audience": "qupai-neutral-atom-lab"}
+                if self.path == "/v1/lab-runs-tokens":
+                    assert self.headers["Authorization"] == f"Bearer {PROJECT_KEY}" and asked == {}
+                    if isinstance(fake.of_projects, int) and fake.of_projects != 201:
+                        return self.say(fake.of_projects, {"type": "urn:qupai:problem:refused", "detail": "you hold no role on this lab"})
+                else:
+                    assert self.path == "/v1/subsystem-tokens" and self.headers["Authorization"] == f"Bearer {KEY}"
+                    assert asked == {"audience": "qupai-neutral-atom-lab"}
                 fake.tokens += 1
                 self.say(201, {"token": f"t{fake.tokens}"} if fake.token is None else fake.token)
 
@@ -75,7 +84,15 @@ class Platform:
                         return self.say(401, {"type": "urn:qupai:problem:unauthenticated", "detail": "expired"})
                 if fake.page:
                     return self.answer(200, b"<!doctype html><title>QuPai</title>", "text/html")
+                if fake.of_projects == "old":
+                    return self.say(403, {"title": "the token lacks the nalab.member scope", "status": 403})
                 at = urlsplit(self.path)
+                if at.path == "/lab-api/v1/jobs":
+                    asked = {k: v for k, (v,) in parse_qs(at.query).items()}
+                    first, most = int(asked.get("cursor", 0)), int(asked["limit"])
+                    found = [j for j in fake.jobs if asked.get("machine") in (None, j.get("machine"))]
+                    left = first + most < len(found)
+                    return self.say(200, {"jobs": found[first:first + most], "next_cursor": str(first + most) if left else None})
                 assert at.path.startswith("/lab-api/v1/jobs/"), self.path
                 rest = at.path.removeprefix("/lab-api/v1/jobs/")
                 if rest == "records":
@@ -83,6 +100,9 @@ class Platform:
                     ids, withheld = fake.records.get((kind, value), ([], 0))
                     return self.say(200, {"jobs": [{"id": i, "run_id": f"s-{i}" if fake.record is None else fake.record, "device_id": "bench-a", "label": "Trap depth",
                                                     "started_at": "2026-12-20T10:00:00Z"} for i in ids], "withheld": withheld})
+                if "/" not in rest:
+                    one = [j for j in fake.jobs if j["id"] == rest]
+                    return self.say(200, one[0]) if one else self.say(404, {"type": "urn:qupai:problem:not-found", "detail": "no job"})
                 _, _, name = rest.partition("/files")
                 if not name:
                     return self.say(200, {"files": fake.files})
@@ -198,15 +218,43 @@ def test_a_token_that_has_ended_is_taken_again(platform: Platform) -> None:
     assert platform.tokens == 2
 
 
-def test_a_projects_sandbox_is_told_where_to_look(platform: Platform, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                  capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.fixture
+def sandbox(platform: Platform, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Platform:
+    """A lab project's sandbox: nobody is signed in, and its .env has the lab's address and the project's key."""
     monkeypatch.setenv(direct.CREDENTIALS_ENV, str(tmp_path / "none.json"))
-    monkeypatch.setenv(config.URL_ENV, "https://qupai.example/rest/lab-sim")
-    monkeypatch.setenv(config.KEY_ENV, "qpk_project_secret")
-    assert main(["readings", RUN, "--get"]) == 1
+    monkeypatch.delenv(config.URL_ENV, raising=False)
+    monkeypatch.delenv(config.KEY_ENV, raising=False)
+    (tmp_path / ".env").write_text(f"{config.URL_ENV}={platform.url}/lab/lab-sim\n{config.KEY_ENV}={PROJECT_KEY}\n")
+    return platform
+
+
+def test_a_projects_sandbox_reads_with_the_projects_key(sandbox: Platform, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["readings", RUN, "--get", "calls.jsonl"]) == 0
+    assert (tmp_path / "data" / "raw" / "readings" / "s-job-1" / "calls.jsonl").read_bytes() == CALLS  # what a project does not commit
+    assert ("POST", "/v1/lab-runs-tokens") in sandbox.seen and ("POST", "/v1/subsystem-tokens") not in sandbox.seen
+    assert PROJECT_KEY not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("answer", [404, "old"])
+def test_a_platform_from_before_says_where_to_look(sandbox: Platform, answer: int | str, capsys: pytest.CaptureFixture[str]) -> None:
+    sandbox.of_projects = answer
+    assert main(["readings", RUN]) == 1
     err = capsys.readouterr().err
-    assert f"open https://qupai.example/lab/records?run={RUN} in your browser" in err and "qpk_" not in err
-    assert platform.seen == []  # the project's key asks for nothing
+    assert "NOT_OFFERED" in err and f"open {sandbox.url}/lab in your browser" in err
+
+
+def test_a_project_without_a_role_on_its_lab_is_told_so(sandbox: Platform, capsys: pytest.CaptureFixture[str]) -> None:
+    sandbox.of_projects = 403
+    assert main(["readings", RUN]) == 1
+    assert "you hold no role on this lab" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("url", ["http://192.0.2.7:7100", "https://qupai.example/rest/lab-sim", "https://qupai.example/lab/lab-sim/x"])
+def test_another_address_than_a_projects_is_no_project(sandbox: Platform, monkeypatch: pytest.MonkeyPatch, url: str,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv(config.URL_ENV, url)
+    assert main(["readings", RUN]) == 1
+    assert "NOT_SIGNED_IN" in capsys.readouterr().err and sandbox.seen == []
 
 
 def test_an_older_platform_is_said(platform: Platform, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

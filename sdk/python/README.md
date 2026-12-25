@@ -59,7 +59,8 @@ checks every write against its limits before it reaches an instrument.
 | `qupai-lab machines` | Lists the lab's machines, who holds each, and its instruments by role |
 | `qupai-lab describe <machine>` | What a machine or an instrument (`--instrument <id>`) can do, what limits it and how it is now |
 | `qupai-lab release <machine>` | Ends your own session on a machine, one a killed or stuck script left held |
-| `qupai-lab readings <run>` | A run's raw readings, as the lab's computer sent them to QuPai: lists them, `--get` fetches them, with your own `qupai` sign-in |
+| `qupai-lab runs` | The lab's past runs, done by hand, by an agent or by a script: when, on which machine, whose and what for |
+| `qupai-lab readings <run>` | A run's raw readings, as the lab's computer sent them to QuPai: lists them, `--get` fetches them |
 | `qupai-lab run` | A live run's script, as QuPai starts it after the member approved the run |
 | `qupai-lab index` | Writes `experiments/INDEX.md` from the runs' manifests |
 

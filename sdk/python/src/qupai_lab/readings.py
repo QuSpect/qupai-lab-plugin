@@ -5,10 +5,10 @@ that record to QuPai when the session has ended (Lab runs, the service behind a 
 names its sessions, and a live run's record names the run, so a run's readings are found by the run's folder, by a live
 run's id or by a session's id.
 
-They are read with the person's own ``qupai`` sign-in (``direct.signin``) and nothing else: the platform gives this
-program a short-lived token for the service, and the service gives each person what they may open in the browser too, a
-member their own runs, an administrator of the lab's organization all. A project's key opens no record, so in a
-project's sandbox this says where to look instead. Files that the script itself made, under ``data/raw`` for example,
+They are read with the person's own ``qupai`` sign-in (``direct.signin``) or, in the sandbox of a QuPai lab project,
+with that project's key (``project``): the platform gives this program a short-lived token for the service, and the
+service gives each person what they may open in the browser too, a member their own runs, an administrator of the lab or
+of its organization all. A project's key opens the same runs of its own lab alone. Files that the script itself made, under ``data/raw`` for example,
 are not in a record. Standard library only.
 """
 
@@ -35,9 +35,9 @@ from qupai_lab.runs import MANIFEST
 
 AUDIENCE = "qupai-neutral-atom-lab"
 TOKENS = "/v1/subsystem-tokens"
+PROJECT_TOKENS = "/v1/lab-runs-tokens"  # the same for the code in a lab's project, which sends the project's key
 SERVICE = "/lab-api"  # the service's address on the platform's own; another one is QUPAI_LAB_RUNS_URL
 SERVICE_ENV = "QUPAI_LAB_RUNS_URL"
-PAGE = "/lab/records"  # where a browser finds the same records
 TIMEOUT_S = 60.0
 CHUNK = 1 << 20
 _LIVE_RUN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -52,9 +52,6 @@ class Asked:
 
     def queries(self) -> list[str]:
         return [urlencode({"run": self.run})] if self.run else [urlencode({"session": s}) for s in self.sessions]
-
-    def page(self, server: str) -> str:
-        return f"{server}{PAGE}?{'&'.join(self.queries())}"
 
 
 def asked(what: str) -> Asked:
@@ -82,11 +79,11 @@ def asked(what: str) -> Asked:
 
 
 class Service:
-    """Lab runs, called as the signed-in person: a token of the platform's for five minutes, taken again when the
-    service no longer takes it."""
+    """Lab runs, called as the signed-in person or, with ``of_project``, as the code of their project of a lab: a token of
+    the platform's for five minutes, taken again when the service no longer takes it."""
 
-    def __init__(self, server: str, key: str) -> None:
-        self.server, self._key = server, key
+    def __init__(self, server: str, key: str, *, of_project: bool = False) -> None:
+        self.server, self._key, self.of_project = server, key, of_project
         self.url = os.environ.get(SERVICE_ENV, "").strip().rstrip("/") or server + SERVICE
         self._token = ""
         self._send = direct.careful_opener()
@@ -114,16 +111,30 @@ class Service:
             _sleep(wait)
             tries, waited = tries + 1, waited + wait
 
+    def _given(self) -> str:
+        asked = (PROJECT_TOKENS, {}) if self.of_project else (TOKENS, {"audience": AUDIENCE})
+        try:
+            given = _json(self._open(self.server + asked[0], self._key, asked[1]), self.server).get("token")
+        except LabError as e:
+            if self.of_project and e.status == 404:
+                raise self._not_yet() from None
+            raise
+        if not isinstance(given, str) or not given:
+            raise _not_the_platform(self.server)
+        return given
+
+    def _not_yet(self) -> LabError:
+        return LabError("NOT_OFFERED", "this platform does not let a project's code read past runs yet: open "
+                        f"{self.server}/lab in your browser, or run qupai-lab on your own computer after qupai login")
+
     def open(self, path: str) -> Any:
         for again in (False, True):
-            if not self._token:
-                given = _json(self._open(self.server + TOKENS, self._key, {"audience": AUDIENCE}), self.server).get("token")
-                if not isinstance(given, str) or not given:
-                    raise _not_the_platform(self.server)
-                self._token = given
+            self._token = self._token or self._given()
             try:
                 return self._open(self.url + path, self._token)
             except LabError as e:
+                if self.of_project and e.status == 403:  # Lab runs from before it took a project's token
+                    raise self._not_yet() from None
                 if e.status != 401 or again:
                     raise
                 self._token = ""
@@ -131,6 +142,32 @@ class Service:
 
     def get(self, path: str) -> dict[str, Any]:
         return _json(self.open(path), self.url)
+
+
+_PROJECT_LAB = re.compile(r"^(https?://.+)/lab/[A-Za-z0-9._-]+$")
+
+
+def project() -> Service | None:
+    """Lab runs for the code in a QuPai lab project: ``QUPAI_LAB_URL`` is the platform's ``/lab/<lab>`` there, and
+    ``QUPAI_LAB_KEY`` the project's key. None anywhere else, a lab PC's own address included."""
+    try:
+        url, key = config.settings()
+    except LabError:
+        return None
+    at = _PROJECT_LAB.match(url.rstrip("/"))
+    return Service(at[1], key, of_project=True) if at and key.startswith("qpk_") else None
+
+
+def lab_runs() -> Service:
+    """Lab runs, as whoever is here: the person whose ``qupai`` sign-in this computer has, else the lab's project."""
+    try:
+        server, key, _ = direct.signin()
+    except LabError:
+        found = project()
+        if found is None:
+            raise
+        return found
+    return Service(server, key)
 
 
 def _json(resp: Any, where: str) -> dict[str, Any]:
@@ -157,6 +194,13 @@ def find(service: Service, what: Asked) -> dict[str, Any]:
     ``bytes``, ``sha256`` and, when QuPai lists it and the lab holds it, ``kept_at_lab``."""
     records: dict[str, dict[str, Any]] = {}
     withheld = 0
+
+    def add(job: dict[str, Any]) -> None:
+        if job["id"] not in records:
+            files = service.get(f"/v1/jobs/{quote(job['id'], safe='')}/files")["files"]
+            records[job["id"]] = {"id": job["id"], "record": job.get("run_id") or job["id"], "device": job["device_id"],
+                                  "label": job.get("label") or "", "started_at": job.get("started_at"), "files": files}
+
     for query in what.queries():
         try:
             answer = service.get(f"/v1/jobs/records?{query}")
@@ -167,10 +211,13 @@ def find(service: Service, what: Asked) -> dict[str, Any]:
             raise
         withheld += int(answer.get("withheld") or 0)
         for job in answer["jobs"]:
-            if job["id"] not in records:
-                files = service.get(f"/v1/jobs/{quote(job['id'], safe='')}/files")["files"]
-                records[job["id"]] = {"id": job["id"], "record": job.get("run_id") or job["id"], "device": job["device_id"],
-                                      "label": job.get("label") or "", "started_at": job.get("started_at"), "files": files}
+            add(job)
+    if what.run and not what.folder and not records and not withheld:  # an id of `qupai-lab runs`, which looks the same
+        try:
+            add(service.get(f"/v1/jobs/{quote(what.run, safe='')}"))
+        except LabError as e:
+            if e.status != 404:
+                raise
     return {"records": list(records.values()), "withheld": withheld}
 
 
@@ -257,7 +304,7 @@ def _at_the_lab(record: dict[str, Any]) -> str:
 
 
 def _others(withheld: int) -> str:
-    return f"{withheld} more: not yours to open (whoever made the run can, and an administrator of the organization)"
+    return f"{withheld} more: not yours to open (whoever made the run can, and an administrator of the lab)"
 
 
 def _show(found: dict[str, Any], what: str) -> None:
@@ -275,39 +322,26 @@ def _show(found: dict[str, Any], what: str) -> None:
               f"readings {what} --get   Some: --get NAME … ('data/*' too)")
 
 
-def _no_sign_in(e: LabError, what: Asked) -> LabError:
-    """In a project's sandbox nobody is signed in: where the person finds the readings instead."""
-    try:
-        at = urlsplit(config.settings()[0])
-    except LabError:
-        return e
-    page = what.page(f"{at.scheme}://{at.netloc}")
-    return LabError(e.code, f"the readings are read with your own sign-in, and there is none here: open {page} in your "
-                    "browser, or run qupai-lab readings on your own computer after qupai login", e.detail)
-
-
 def main(what: str, get: list[str] | None, to: str | None, as_json: bool) -> int:
     """``qupai-lab readings``: lists a run's readings, or fetches them (``get``: names or patterns, all when empty)."""
     wanted = asked(what)
-    try:
-        server, key, _ = direct.signin()
-    except LabError as e:
-        raise _no_sign_in(e, wanted) from None
-    service = Service(server, key)
+    service = lab_runs()
     found = find(service, wanted)
     if not found["records"]:
         if found["withheld"]:
             raise LabError("FORBIDDEN", "the readings are in QuPai, and not yours to open: whoever made the run can, and an "
-                           "administrator of the organization")
-        raise LabError("NOT_HERE_YET", "QuPai has no readings of it, or you have no role at its lab. The lab's computer sends a "
-                       "session's record when the session has ended; if it is offline, it sends it once it is back")
+                           "administrator of the lab or of its organization")
+        raise LabError("NOT_HERE_YET", "QuPai has no readings of it that you may open: it is another person's run, or it has "
+                       "not arrived. The lab's computer sends a session's record when the session has ended; if it is "
+                       "offline, it sends it once it is back")
     if get is None:
         if as_json:
             print(json.dumps(found, ensure_ascii=False, indent=2))
         else:
             _show(found, what)
         return 0
-    base = Path(to) if to else (wanted.folder / "data" / "raw" / "readings" if wanted.folder else Path("readings"))
+    raw = Path("data", "raw", "readings")  # what a lab's project does not commit, in any folder
+    base = Path(to) if to else wanted.folder / raw if wanted.folder else raw if service.of_project else Path("readings")
     picked = [(r, f) for r in found["records"] for f in r["files"]
               if not get or any(fnmatch.fnmatchcase(f["name"], p) for p in get)]
     if not picked:
