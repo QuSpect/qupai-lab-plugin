@@ -1,5 +1,20 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## [0.11.0](https://github.com/QuSpect/qupai-lab-plugin/compare/sdk-v0.10.0...sdk-v0.11.0) (2026-12-25)
+
+
+### Features
+
+* **sdk:** a script says when it has finished with a session it did not begin ([134bd82](https://github.com/QuSpect/qupai-lab-plugin/commit/134bd825736184b3c7c502f7e928ea4bd9f5a66c))
+* **sdk:** a script says when it has finished with a session it did not begin ([debb922](https://github.com/QuSpect/qupai-lab-plugin/commit/debb9223eb87256da694baa8652bcf6e159b1574))
+* **sdk:** a script says which process it is, and a person's release names the session ([6af2874](https://github.com/QuSpect/qupai-lab-plugin/commit/6af287452be00569a77d2bbdf1552fdbe7f7cd92))
+
+
+### Bug Fixes
+
+* **sdk:** a script that leaves is heard, whatever its last write did, and its children count as its own ([a67117a](https://github.com/QuSpect/qupai-lab-plugin/commit/a67117aced9d2351df098acf1024ecaf81772efb))
+* **sdk:** the messages name qupai ask &lt;lab&gt; ([#31](https://github.com/QuSpect/qupai-lab-plugin/issues/31)) ([70ec7ce](https://github.com/QuSpect/qupai-lab-plugin/commit/70ec7cec2090adfd6af3d99bef23a8b8f039cb67))
+
 ## [0.10.0](https://github.com/QuSpect/qupai-lab-plugin/compare/sdk-v0.9.0...sdk-v0.10.0) (2026-12-24)
 
 `pip install --upgrade qupai-lab` brings it. A QuPai sandbox has a version of its own.
