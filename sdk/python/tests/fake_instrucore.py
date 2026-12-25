@@ -254,6 +254,9 @@ class FakeInstruCore:
             return 200, {**s, "reason": "revoked" if revoked else "released", "note": (body or {}).get("reason", ""),
                          "by": key, "restores": mid != "bench",
                          "restore": {"ok": True, "differences": [], "errors": []}}
+        if method == "POST" and len(rest) == 4 and rest[0] == "machines" and rest[2:] == ["sessions", "leave"]:
+            s = self.sessions.get(_internal(rest[1]))
+            return (200, s) if s else (404, _err("NOT_FOUND", "no session"))
         if method == "POST" and len(rest) == 4 and rest[0] == "machines" and rest[2:] == ["sessions", "renew"]:
             s = self.sessions.get(_internal(rest[1]))
             return (200, {**s, "expires_in_s": 1800.0}) if s else (404, _err("NOT_FOUND", "no session"))

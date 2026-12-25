@@ -10,6 +10,7 @@ import importlib.metadata
 import json
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -43,7 +44,8 @@ SAY_EVERY_S = 30.0
 # The calls that may be sent again whatever became of the first (``pace``): an instrument's read and check ops, a
 # session's start, renewal and end. GET (the machine list, a machine, a queue request, a reference) and withdrawing
 # a queue request (DELETE) are too.
-_REPEATABLE_POST = re.compile(r"/v1/instruments/[^/]+/(?:read|check)/[^/]+|/v1/machines/[^/]+/sessions(?:/renew|/end)?")
+_REPEATABLE_POST = re.compile(r"/v1/instruments/[^/]+/(?:read|check)/[^/]+|/v1/machines/[^/]+/sessions(?:/renew|/leave|/end(?:\?session_id=[^&]*)?)?")
+_SEED = secrets.token_hex(8)  # this program's; a child that was forked has it too, and a number of its own (_process)
 _REPEATABLE_DELETE = re.compile(r"/v1/session-requests/[^/]+")
 # An instrument's op call: what a run's ``calls`` counts (``Lab.request`` and ``Instrument`` alike).
 _OP_CALL = re.compile(r"/v1/instruments/[^/?]+/(?:read|write|check)/[^/?]+(?:\?.*)?")
@@ -378,11 +380,11 @@ class Lab:
 
     # ---- HTTP ----
 
-    def _headers(self, body: bool) -> dict[str, str]:
+    def _headers(self, body: bool, process: str | None = None) -> dict[str, str]:
         headers = {
             "Authorization": f"Bearer {self._key}",
             "Accept": "application/json",
-            "User-Agent": f"qupai-lab/{__version__}",
+            "User-Agent": f"qupai-lab/{__version__} (process {process or _process()})",
         }
         if body:
             headers["Content-Type"] = "application/json"
@@ -465,9 +467,10 @@ class Lab:
 
         return record
 
-    def _send(self, method: str, path: str, body: dict[str, Any] | None) -> _Answer:
+    def _send(self, method: str, path: str, body: dict[str, Any] | None, process: str | None = None) -> _Answer:
         data = dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(self.url + path, data=data, method=method, headers=self._headers(data is not None))
+        req = urllib.request.Request(self.url + path, data=data, method=method,
+                                     headers=self._headers(data is not None, process))
         try:
             with self._open(req, timeout=self.timeout_s) as resp:
                 raw, status, headers = resp.read(), resp.status, resp.headers
@@ -562,11 +565,13 @@ class Lab:
         force: bool = False,
         retry: bool = True,
         stoppable: bool = False,
+        process: str | None = None,
     ) -> _Answer:
         """``force``: a session's end, which a run that stopped still sends for another machine. ``retry``: wait for
         the platform and ask again (``pace``); False answers its refusal at once (a look that may fail). ``stoppable``:
         a session's start, sent while signals wait (``stop.shielded``): a signal that comes while it waits to ask
-        again stops the script there, since nothing was started."""
+        again stops the script there, since nothing was started. ``process``: whose call it is (``Machine._process``),
+        this process's otherwise."""
         if not force:
             self.check_running()
         line = self._line(method, path, body, note)
@@ -575,7 +580,7 @@ class Lab:
         tries, waited = 0, 0.0
         while True:
             try:
-                answer = self._send(method, path, body)
+                answer = self._send(method, path, body, process)
                 self._active_at = time.monotonic()
                 break
             except LabError as e:
@@ -728,9 +733,13 @@ class Lab:
             raise LabError("NOT_YOURS", f"{name} is {who}: not your session. Only its holder ends it, or the lab's "
                            "admin from the bench's page", {"machine": name, "session": session})
         body = {"reason": (f"qupai-lab release: {reason}" if reason else "qupai-lab release")[:256]}
+        # The session seen, by its name: the lab (InstruCore 0.91.0) ends one that another piece of your work uses, a run
+        # or a script, only when it is named, and never the one that came after it. An older lab ignores the name.
+        named = str((seen.get("session") or {}).get("session_id") or "")
+        end = f"/v1/machines/{_seg(internal)}/sessions/end" + (f"?session_id={_seg(named)}" if named else "")
         try:
             with stop.shielded():  # a signal now waits until the session has ended
-                ended = self._request("POST", f"/v1/machines/{_seg(internal)}/sessions/end", body, force=True).data
+                ended = self._request("POST", end, body, force=True).data
         except LabError as e:
             if e.code == "NOT_FOUND":
                 _say(f"the session on {name} had already ended")
@@ -843,6 +852,24 @@ def _find(items: list[dict[str, Any]], target: str) -> dict[str, Any] | None:
     return next((x for x in items if target in (x.get("id"), x.get("public_id"))), None)
 
 
+# Why a session goes on after this script ended it (``because``): what the SDK says.
+_LEFT = {"in_use": "another script or run of yours is still using the session",
+         "call_running": "a call of this script is still running there, and the session ends with it",
+         "borrowed": "the session there now is one you hold yourself"}
+# A write the lab refused before it touched the instrument: it does not count as use of the session.
+_REFUSED_BEFORE = frozenset({"APPROVAL_REQUIRED", "LIMIT_EXCEEDED", "BENCH_HELD", "BENCH_NOT_HELD", "SESSION_REQUIRED",
+                             "MACHINE_IN_SESSION", "INVALID_ARGS", "FORBIDDEN", "NOT_FOUND"})
+
+_borrowed: dict[tuple[Any, ...], list[Any]] = {}  # Machine._borrow: how many open blocks, and whether one used it
+_borrowed_lock = threading.Lock()
+
+
+def _process() -> str:
+    """Which process this is, for the lab: it tells one person's scripts on one computer apart by it (InstruCore 0.91.0).
+    It says nothing of the computer or the person, and is another one each time a script runs."""
+    return f"{_SEED}-{os.getpid():x}"
+
+
 class Machine:
     """A machine of the lab, as ``lab.machine(id)`` gives it. ``with`` holds a simulated one, and inside a live
     run the run's live machine."""
@@ -862,6 +889,11 @@ class Machine:
         self._entry: int | None = None  # this block's line in the run's manifest
         self._as_run = False  # the live machine is held for the live run this script is
         self._before: str | None = None  # a lab worked directly: the live machine's session when the block began
+        self._wrote = False  # this block changed something on the machine
+        self._borrows: tuple[Any, ...] | None = None  # it works in a session it did not begin (_borrow)
+        # The process that opened the block. A child forked inside it works in that block: its calls are the block's,
+        # and the lab is told that they are over as the block ends, in the process that opened it.
+        self._process = _process()
         self._forwarders: dict[str, Forwarder] = {}  # m.moku(): one local stand-in per Moku device
         # The session held: since when (as the lab says, and on this clock), its longest time and idle limit.
         self._held_since: datetime | None = None
@@ -887,6 +919,7 @@ class Machine:
     # ---- holding ----
 
     def __enter__(self) -> Machine:
+        self._process = _process()
         listing = self.lab.request("GET", "/v1/machines")
         machines, pools = listing.get("machines") or [], listing.get("pools") or []
         pool = _find(pools, self.target)
@@ -904,6 +937,7 @@ class Machine:
         self._as_run = live and self.lab._is_run_machine(machine)
         if live and not self._as_run and not self.lab.direct:
             self._use(machine)  # not held: the member or the conversation holds a live machine
+            self._borrow()
             self.lab._used(self, held=False)
             return self
         if live and not self._as_run:  # worked directly: the person's own session, unless they hold one already
@@ -928,6 +962,7 @@ class Machine:
         try:
             ended = "qupai-lab: the script's block raised" if kind else "qupai-lab: the script's block ended"
             self.release(reason=self._reason(ended), quiet=kind is not None)
+            self._give_back(self._wrote or bool(self._forwarders))
             self._end_put_back()
         finally:
             self._exited = True
@@ -958,13 +993,18 @@ class Machine:
         if getattr(self, "taken", False):
             whose = "the run used its member's own session" if self._as_run else "it was your session before the block"
             _say(f"{self.public_id or self.id} stays held: {whose}")
+            self._give_back(True)  # asking for the machine told the lab that this script uses the session
             self._tell_held(False)
             return None
         try:
             with stop.shielded():  # a signal now waits until the session has ended
-                return self.lab._request(
+                ended = self.lab._request(
                     "POST", f"/v1/machines/{_seg(self.id)}/sessions/end", {"reason": reason[:256]}, force=True
                 ).data
+            if isinstance(ended, dict) and ended.get("left"):  # InstruCore 0.91.0
+                why = _LEFT.get(str(ended.get("because")), _LEFT["in_use"])
+                _say(f"{self.public_id or self.id} stays held: {why}")
+            return ended
         except LabError as e:
             if e.code == "NOT_FOUND":
                 _say(f"the session on {self.public_id or self.id} had already ended")
@@ -977,6 +1017,42 @@ class Machine:
             if self.lab.run_id:
                 self.lab._tell_calls()
             self._tell_held(False)
+
+    def _borrow(self) -> None:
+        """This block works in a session it did not begin: the member's own, or the conversation's. Counted for this
+        process, since the lab knows a process and not its blocks: only the last one that ends says that it leaves."""
+        self._borrows = (_process(), self.lab.url, self.lab.unix_socket, self.lab._key, self.id)
+        with _borrowed_lock:
+            _borrowed.setdefault(self._borrows, [0, False])[0] += 1
+
+    def _give_back(self, used: bool) -> None:
+        """This block has finished with the session it did not begin; ``used``: the lab was told, or saw, that this
+        script uses it."""
+        key, self._borrows = self._borrows, None
+        if key is None:
+            return
+        with _borrowed_lock:
+            mine = _borrowed[key]
+            mine[0] -= 1
+            mine[1] = mine[1] or used
+            last = mine[0] <= 0
+            if last:
+                del _borrowed[key]
+        if last and mine[1] and self._ended is None and key[0] == _process():  # not a child that leaves its parent's block
+            self._leave()
+
+    def _leave(self) -> None:
+        """Tells the lab that this process has finished with a session it did not begin (``sessions/leave``, InstruCore
+        0.91.0): the session stays, and the member's other work, a script after this run or a run after this script,
+        need not wait for its idle time. Asked again as a session's end is, and no error of the script's: an older lab
+        has no such call, and a lab that does not hear it stops counting this process after that time."""
+        if self.id is None:
+            return
+        try:
+            with stop.shielded():
+                self.lab._request("POST", f"/v1/machines/{_seg(self.id)}/sessions/leave", {}, record=False, force=True)
+        except LabError:
+            pass
 
     def renew(self) -> dict[str, Any]:
         """Restarts the held session's time limit, unless someone waits for the machine (``QUEUE_WAITING``).
@@ -1088,6 +1164,8 @@ class Machine:
                 # theirs, and stays held when the block ends.
                 if self._before and self.session.get("session_id") == self._before:
                     self.taken = True
+                if self.taken and self._borrows is None:
+                    self._borrow()
                 self._held_at = time.monotonic()
                 self._held_since = _parse_time(self.session.get("started_at"))
                 self._max_s = _seconds(self.session.get("max_expires_in_s"))
@@ -1571,8 +1649,10 @@ class Instrument:
         lab.check_running()
         counted = False
         try:
-            return lab._request("POST", path, args, note=note, unwrap=unwrap).data
+            return lab._request("POST", path, args, note=note, unwrap=unwrap, process=m._process).data
         except LabError as e:
+            if kind == "write" and e.code not in _REFUSED_BEFORE:
+                m._wrote = True  # it reached the instrument, or may have: the lab counts it too
             lab._called()  # a refused call counts too, and is told with the run's end
             counted = True
             ended = m._lost(e.code, e.message)
@@ -1593,6 +1673,7 @@ class Instrument:
         """Calls the write op ``op`` in the machine's session and answers its result (often None). The lab
         checks its limits first: a refusal raises ``LabError`` and nothing reaches the instrument."""
         result = self._call("write", op, args, unwrap=True)
+        self.machine._wrote = True
         lab = self.machine.lab
         lab._writes.append(_changes.Write(self.role, op, dict(args), self.machine.public_id or self.machine.target))
         return result

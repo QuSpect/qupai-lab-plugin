@@ -16,6 +16,7 @@ from fake_instrucore import FakeInstruCore
 from qupai_lab import Lab, LabError, __version__
 from qupai_lab import lab as lab_module
 from qupai_lab import runs as _runs
+from qupai_lab.lab import _process
 from qupai_lab.lab import moku_target
 
 ROUTE = "/v1/moku/moku-bench-1/moku_go"
@@ -92,7 +93,7 @@ def test_the_arguments_for_a_held_copy(lab: Lab, fake: FakeInstruCore) -> None:
         assert set(forwarder.headers) == {"Authorization", "User-Agent", "X-InstruCore-Script"}
         assert forwarder.headers["Authorization"] == "Bearer qpk_test"
         assert forwarder.headers["X-InstruCore-Script"] == "experiments/x/run.py@abc1234"
-        assert forwarder.headers["User-Agent"].startswith(f"qupai-lab/{__version__} moku")
+        assert forwarder.headers["User-Agent"].startswith(f"qupai-lab/{__version__} (process {_process()}) moku")
         # Nothing forces the Moku: force_connect is the package's own default.
         assert "force_connect" not in args
     # The block's end closes the stand-in.
@@ -228,7 +229,7 @@ def test_the_run_notes_the_device_and_the_packages_version(fake: FakeInstruCore,
         m.moku("moku_go")
         m.moku("moku_go")  # noted once
         m.moku("moku_pro")
-        assert m._forwarders["moku_go"].headers["User-Agent"] == f"qupai-lab/{__version__} moku/4.3.0.1"
+        assert m._forwarders["moku_go"].headers["User-Agent"] == f"qupai-lab/{__version__} (process {_process()}) moku/4.3.0.1"
     manifest = json.loads((folder.path / "manifest.json").read_text())
     assert manifest["official_sdk"] == [
         {"package": "moku", "version": "4.3.0.1", "machine": "signal-bench-sim-1", "device": "moku_go"},
@@ -245,7 +246,7 @@ def test_without_the_package_the_version_is_unknown(lab: Lab, monkeypatch: pytes
     monkeypatch.setattr(lab_module, "_installed", lambda package: None)
     with lab.machine("signal-bench-sim") as m:
         m.moku("moku_go")
-        assert m._forwarders["moku_go"].headers["User-Agent"] == f"qupai-lab/{__version__} moku"
+        assert m._forwarders["moku_go"].headers["User-Agent"] == f"qupai-lab/{__version__} (process {_process()}) moku"
     assert lab._official_used == [{"package": "moku", "version": None, "machine": "signal-bench-sim-1",
                                    "device": "moku_go"}]
 
