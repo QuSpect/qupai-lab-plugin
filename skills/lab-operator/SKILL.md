@@ -94,4 +94,4 @@ run, which then fails. Wait for the bench, or tell the user they can cancel the 
 If the lab's tools are missing or say unauthorized, the user signs in once: `/mcp`, the server
 `plugin:qupai-lab:lab`, Authenticate. That opens QuPai's own sign-in in the browser. If they are still refused once
 signed in, the user may not work this lab directly from outside QuPai: that is a grant only QuPai staff make. Then
-the lab's agent is the way (`qupai ask -lab <lab> "…"`): it does the work in QuPai, with its own approvals.
+the lab's agent is the way (`qupai ask <lab> "…"`): it does the work in QuPai, with its own approvals.

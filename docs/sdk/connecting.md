@@ -25,7 +25,7 @@ a live machine for its block as your own session ([what holds a machine](machine
 2. It asks the platform which labs you may work directly from where you are (`GET /v1/me/lab-access`) and finds the
    lab there, by its id (`my-lab`) or its listing (`lab-my-lab`). A lab it does not list raises
    `NO_DIRECT_ACCESS`, naming the labs you may work directly. For any other lab, ask its agent
-   (`qupai ask -lab <lab> "…"`, or the `ask` tool of `qupai mcp`): the agent does the lab work in QuPai.
+   (`qupai ask <lab> "…"`, or the `ask` tool of `qupai mcp`): the agent does the lab work in QuPai.
 3. It speaks InstruCore's REST API at `<platform>/rest/<listing>/` with your key, as `Lab(url, key)` does
    (`QUPAI_GATEWAY` names another gateway, as for `qupai mcp`). QuPai's gateway checks your grant at every call, and
    the lab applies its own limits and roles, as for anyone.

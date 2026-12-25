@@ -179,7 +179,7 @@ def test_a_lab_not_listed_names_the_labs_the_person_may_work_directly(
     assert "'csmot' is not a lab you may work directly from this machine" in err.message
     assert "magnetic (Magnetic): operate, through this workstation" in err.message
     assert "sim (Simulated lab): operate, granted to your account" in err.message
-    assert "ask is the way" in err.message and 'qupai ask -lab <lab>' in err.message
+    assert "ask is the way" in err.message and 'qupai ask <lab>' in err.message
     assert err.detail == {"lab": "csmot", "labs": ["magnetic", "sim"], "ask": True, "socket": None}
     assert KEY not in str(err)
     assert [s.path for s in platform.seen] == ["/v1/me/lab-access"]  # nothing went to any lab
@@ -215,7 +215,7 @@ def test_a_platform_without_direct_access(platform: FakeInstruCore, tmp_path: Pa
     platform.respond("GET", "/v1/me/lab-access", 404, {"error": "not found"})
     with pytest.raises(LabError) as e:
         Lab.from_qupai("sim")
-    assert e.value.code == "NOT_OFFERED" and "qupai ask -lab" in e.value.message
+    assert e.value.code == "NOT_OFFERED" and "qupai ask <lab>" in e.value.message
 
 
 def test_an_unreachable_platform(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

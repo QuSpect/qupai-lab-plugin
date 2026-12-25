@@ -9,7 +9,7 @@ Work a [QuPai](https://qupai.quspect.com) lab from your own computer. This repos
 lab runs on QuPai: a **Claude Code plugin** that gives Claude the lab's instruments as tools and the rules for using
 them, and the **Lab SDK** (`qupai-lab` on PyPI), a Python package for scripts that work the same lab.
 
-**Status:** released and public. The plugin is at 0.1.7; the Lab SDK's versions are in
+**Status:** released and public. The plugin is at 0.1.8; the Lab SDK's versions are in
 [its changelog](sdk/python/CHANGELOG.md).
 
 ## Who can use it
@@ -23,7 +23,7 @@ Without a grant, ask the lab's own agent instead. It works the lab in QuPai, in 
 ```sh
 npm install -g @quspect/qupai
 qupai login
-qupai ask -lab <lab id> "measure the T1 of the sample and plot it"
+qupai ask <lab id> "measure the T1 of the sample and plot it"
 ```
 
 ## Where it fits
