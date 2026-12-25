@@ -40,6 +40,7 @@ class Platform:
         self.token: dict[str, Any] | None = None  # the token door's answer, where it is not a token
         self.cut, self.page = "", False
         self.expire_after: int | None = None  # calls after which the first token is no longer taken
+        self.deleted: list[dict[str, Any]] = []  # what stays of the runs asked for that were deleted
         self.jobs: list[dict[str, Any]] = []  # what the list of runs has, the newest first
         self.of_projects: int | str = 201  # how a project's key is answered: a token, or this status ("old": Lab runs refuses it)
         fake = self
@@ -99,7 +100,7 @@ class Platform:
                     (kind, (value,)), = parse_qs(at.query).items()
                     ids, withheld = fake.records.get((kind, value), ([], 0))
                     return self.say(200, {"jobs": [{"id": i, "run_id": f"s-{i}" if fake.record is None else fake.record, "device_id": "bench-a", "label": "Trap depth",
-                                                    "started_at": "2026-12-20T10:00:00Z"} for i in ids], "withheld": withheld})
+                                                    "started_at": "2026-12-20T10:00:00Z"} for i in ids], "withheld": withheld, **({"deleted": fake.deleted} if fake.deleted else {})})
                 if "/" not in rest:
                     one = [j for j in fake.jobs if j["id"] == rest]
                     return self.say(200, one[0]) if one else self.say(404, {"type": "urn:qupai:problem:not-found", "detail": "no job"})
@@ -255,6 +256,16 @@ def test_another_address_than_a_projects_is_no_project(sandbox: Platform, monkey
     monkeypatch.setenv(config.URL_ENV, url)
     assert main(["readings", RUN]) == 1
     assert "NOT_SIGNED_IN" in capsys.readouterr().err and sandbox.seen == []
+
+
+def test_a_deleted_run_is_said_to_be_one(platform: Platform, capsys: pytest.CaptureFixture[str]) -> None:
+    platform.deleted = [{"id": "job-9", "run_id": "s-9", "deleted_at": "2026-12-25T09:00:00Z", "deleted_by": "Grete"}]
+    assert main(["readings", RUN]) == 0  # one of the run's two records
+    assert "deleted from QuPai by an administrator of the lab: s-9 on 2026-12-25 by Grete" in capsys.readouterr().out
+    platform.records = {}
+    assert main(["readings", RUN]) == 1
+    err = capsys.readouterr().err
+    assert "DELETED" in err and "by Grete" in err and "NOT_HERE_YET" not in err
 
 
 def test_an_older_platform_is_said(platform: Platform, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -168,6 +168,7 @@ s-20261122T021118Z-5c1e  frequency response  (signal-bench, 2026-11-22T02:11:18Z
 - Both commands give what the lab's Runs page shows you: your own runs, or everybody's when you are an administrator of the
   lab or of its organization. On your computer they use your own `qupai` sign-in. In a lab project's sandbox, where nobody
   is signed in, they use the project's key, and see the runs of that lab alone.
+- A run that an administrator of the lab deleted is said to be one, with who did it and when.
 - A file over 64 MiB stays on the lab's computer: it is listed, with the folder it is in. What a script wrote itself
   (`lab.save`, `data/raw/`) is in the run's folder and not in the record.
 

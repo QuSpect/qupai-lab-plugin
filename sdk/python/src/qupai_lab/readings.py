@@ -191,9 +191,11 @@ def _not_the_platform(where: str) -> LabError:
 
 def find(service: Service, what: Asked) -> dict[str, Any]:
     """``{records: [{id, record, device, label, started_at, files}], withheld}``: each file with its ``name``,
-    ``bytes``, ``sha256`` and, when QuPai lists it and the lab holds it, ``kept_at_lab``."""
+    ``bytes``, ``sha256`` and, when QuPai lists it and the lab holds it, ``kept_at_lab``. ``deleted`` beside them when an
+    administrator of the lab deleted some: who did and when."""
     records: dict[str, dict[str, Any]] = {}
     withheld = 0
+    deleted: list[dict[str, Any]] = []
 
     def add(job: dict[str, Any]) -> None:
         if job["id"] not in records:
@@ -210,15 +212,16 @@ def find(service: Service, what: Asked) -> dict[str, Any]:
                                f"the lab's Runs: {service.server}/lab", status=404) from None
             raise
         withheld += int(answer.get("withheld") or 0)
+        deleted += answer.get("deleted") or []
         for job in answer["jobs"]:
             add(job)
-    if what.run and not what.folder and not records and not withheld:  # an id of `qupai-lab runs`, which looks the same
+    if what.run and not what.folder and not records and not withheld and not deleted:  # an id of `qupai-lab runs`, which looks the same
         try:
             add(service.get(f"/v1/jobs/{quote(what.run, safe='')}"))
         except LabError as e:
             if e.status != 404:
                 raise
-    return {"records": list(records.values()), "withheld": withheld}
+    return {"records": list(records.values()), "withheld": withheld, **({"deleted": deleted} if deleted else {})}
 
 
 # What Windows keeps for itself, or changes, in a file's name.
@@ -307,6 +310,11 @@ def _others(withheld: int) -> str:
     return f"{withheld} more: not yours to open (whoever made the run can, and an administrator of the lab)"
 
 
+def _deleted(lines: list[dict[str, Any]]) -> str:
+    said = "; ".join(f"{d.get('run_id')} on {str(d.get('deleted_at'))[:10]} by {d.get('deleted_by')}" for d in lines)
+    return f"deleted from QuPai by an administrator of the lab: {said}. The lab's own computer still has it"
+
+
 def _show(found: dict[str, Any], what: str) -> None:
     here = [f for r in found["records"] for f in r["files"] if not f.get("kept_at_lab")]
     for r in found["records"]:
@@ -317,6 +325,8 @@ def _show(found: dict[str, Any], what: str) -> None:
             print(f"  {f['name']:<{width}}  {_size(f['bytes']):>9}  sha256 {f['sha256'][:16]}{where}")
     if found["withheld"]:
         print(_others(found["withheld"]))
+    if found.get("deleted"):
+        print(_deleted(found["deleted"]))
     if here:
         print(f"{len(here)} file{'s' if len(here) != 1 else ''}, {_size(sum(f['bytes'] for f in here))}. Get all: qupai-lab "
               f"readings {what} --get   Some: --get NAME … ('data/*' too)")
@@ -328,6 +338,8 @@ def main(what: str, get: list[str] | None, to: str | None, as_json: bool) -> int
     service = lab_runs()
     found = find(service, wanted)
     if not found["records"]:
+        if found.get("deleted"):
+            raise LabError("DELETED", _deleted(found["deleted"]), status=410)
         if found["withheld"]:
             raise LabError("FORBIDDEN", "the readings are in QuPai, and not yours to open: whoever made the run can, and an "
                            "administrator of the lab or of its organization")
