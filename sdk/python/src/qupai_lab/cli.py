@@ -3,7 +3,8 @@ a lab worked directly with the person's own qupai sign-in (``Lab.from_qupai``).
 ``qupai-lab describe``: what a machine or an instrument can do, what limits it and how it is now (``Lab.describe``).
 ``qupai-lab release``: ends your own session on a machine, one a killed or stuck script left held (``Lab.release``).
 ``qupai-lab run``: a live run's script, as QuPai starts it after the member approved the run (``runner``).
-``qupai-lab index``: ``experiments/INDEX.md`` from the runs' manifests (``runs``)."""
+``qupai-lab index``: ``experiments/INDEX.md`` from the runs' manifests (``runs``).
+``qupai-lab runs``: the lab's past runs, as its Runs page lists them (``past``); ``readings``: one's calls and files."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from qupai_lab import __version__, config, direct, readings, reference, runner, runs
+from qupai_lab import __version__, config, direct, past, readings, reference, runner, runs
 from qupai_lab.errors import LabError
 from qupai_lab.lab import Lab, _parse_time, _utc, listed
 
@@ -129,6 +130,12 @@ def _index(given: str | None) -> int:
     return 0
 
 
+def _count(given: str) -> int:
+    if not given.isdigit() or not 1 <= int(given) <= 1000:
+        raise argparse.ArgumentTypeError(f"{given} is no number from 1 to 1000")
+    return int(given)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="qupai-lab", description="The QuPai Lab SDK's command line.")
     parser.add_argument("--version", action="version", version=f"qupai-lab {__version__}")
@@ -189,21 +196,36 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("machine", help="the live machine the run holds")
     g = sub.add_parser(
         "readings",
-        help="a run's raw readings: list them, or fetch them with your own qupai sign-in",
+        help="a run's raw readings: list them, or fetch them",
         description="Lists the raw readings of a run: every call of the sessions it held with its full answer, as the "
         "lab's computer sent them to QuPai when each session ended (calls.jsonl, and values over 64 kB under data/), "
         "with their sizes and checksums. --get fetches them, all or the ones named, and checks each file. Read with "
         "your own qupai sign-in (qupai login), as the lab's Runs page shows them: your own runs, or everybody's for an "
-        "administrator of the organization. In a project's sandbox there is no such sign-in, and it says which page to "
-        "open. A file over 64 MiB stays on the lab's computer, and it says where. Files a script made itself are not "
-        "in it.",
+        "administrator of the lab. In a QuPai lab project's sandbox, where nobody is signed in, the project's key reads "
+        "the same runs of that lab. A file over 64 MiB stays on the lab's computer, and it says where. Files a script made "
+        "itself are not in it.",
     )
-    g.add_argument("run", metavar="RUN", help="a run's folder (experiments/<name>/runs/<id>), a live run's id, or a "
-                   "session's id from a manifest")
+    g.add_argument("run", metavar="RUN", help="a run as qupai-lab runs lists it, a run's folder "
+                   "(experiments/<name>/runs/<id>), a live run's id, or a session's id from a manifest")
     g.add_argument("--get", nargs="*", metavar="NAME", help="fetch them: all, or these names or patterns ('data/*')")
-    g.add_argument("--to", metavar="FOLDER", help="where to (default: data/raw/readings in the run's folder, which is "
-                   "not committed; else ./readings); each record has a folder of its own there")
+    g.add_argument("--to", metavar="FOLDER", help="where to (default: data/raw/readings in the run's folder or the "
+                   "project, which is not committed; elsewhere ./readings); each record has a folder of its own there")
     g.add_argument("--json", action="store_true", help="print JSON")
+    q = sub.add_parser(
+        "runs",
+        help="the lab's past runs: done by hand, by an agent or by a script",
+        description="Lists past runs, the newest first, as the lab's Runs page does: each session somebody held on a "
+        "bench, by hand, through an agent or from a script, and each hour of reads that no session covered, once it has "
+        "ended and the lab's computer has sent it. You see your own, and everybody's as an administrator of the lab. With "
+        "your own qupai sign-in (qupai login) of every lab; in a QuPai lab project's sandbox of that project's lab. A run "
+        "of a simulated copy says so. qupai-lab readings RUN then lists and fetches a run's calls and files.",
+    )
+    q.add_argument("--bench", metavar="MACHINE", help="only this machine's, as qupai-lab machines lists it")
+    q.add_argument("--person", metavar="NAME", help="only this person's, by the name the list shows")
+    q.add_argument("--since", metavar="DAY", help="from this day (2026-12-22, UTC) or time (2026-12-22T14:30:00Z) on")
+    q.add_argument("--until", metavar="DAY", help="up to this day, which is in, or this time")
+    q.add_argument("--limit", type=_count, default=20, metavar="N", help="how many at most (default: 20)")
+    q.add_argument("--json", action="store_true", help="print JSON")
     i = sub.add_parser(
         "index",
         help="write experiments/INDEX.md from each run's manifest.json",
@@ -217,8 +239,10 @@ def main(argv: list[str] | None = None) -> int:
         return _index(args.folder)
     if args.command == "run":
         return runner.run(args.key_file, args.commit, args.experiment, args.machine)
-    if args.command == "readings":
+    if args.command in ("readings", "runs"):
         try:
+            if args.command == "runs":
+                return past.main(args.bench, args.person, args.since, args.until, args.limit, args.json)
             return readings.main(args.run, args.get, args.to, args.json)
         except LabError as e:
             print(f"qupai-lab: {e}", file=sys.stderr)

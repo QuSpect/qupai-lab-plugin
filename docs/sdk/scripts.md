@@ -131,10 +131,27 @@ platform: `waits`, `waited_s`, `first_at`, `last_at`; [when the platform asks to
 `calls`, `outputs` (the files the run itself left, the raw ones counted in `raw_files`; an analysis adds its own
 later) and `versions`.
 
+### Past runs
+
+`qupai-lab runs` lists what was done on the lab's machines, the newest first, as the lab's Runs page does: each session
+somebody held, by hand, through an agent or from a script, and each hour of reads outside a session.
+
+```console
+$ qupai-lab runs --bench signal-bench --since 2026-11-20
+RUN                                   BEGAN (UTC)       TOOK    BENCH         PERSON  ENDED      WHAT
+0193a1b2-6f1e-7c3a-9d42-8b1f0e5a7c11  2026-11-22 02:11  12 min  signal-bench  Mia     succeeded  frequency response  [experiments/2026-11-22-freq-response/run.py]
+0193a0c4-11d7-7e90-8a35-2c9b64f0d3e8  2026-11-21 09:40  5 min   signal-bench  Mia     succeeded  output by hand
+A run's calls and files: qupai-lab readings RUN
+```
+
+- `--bench`, `--person`, `--since` and `--until` (a day in UTC, or a time) and `--limit` (20) narrow it, and `--json`
+  prints it for a script. A simulated copy's run says so.
+- A run is there once it has ended and the lab's computer has sent it to QuPai.
+
 ### The raw readings of a run
 
 The lab's computer writes down every call of a session with its full answer, and sends that record to QuPai when the
-session has ended. `qupai-lab readings` lists a run's, or fetches them, with your own `qupai` sign-in:
+session has ended. `qupai-lab readings` lists a run's, or fetches them:
 
 ```console
 $ qupai-lab readings experiments/2026-11-22-freq-response/runs/20261122-021116-a3f9
@@ -144,12 +161,14 @@ s-20261122T021118Z-5c1e  frequency response  (signal-bench, 2026-11-22T02:11:18Z
 2 files, 1.4 MB. Get all: qupai-lab readings … --get   Some: --get NAME … ('data/*' too)
 ```
 
-- The run is its folder (or its `manifest.json`), a live run's id, or a session's id from a manifest (`machines[].session`).
+- The run is one `qupai-lab runs` lists, its folder (or its `manifest.json`), a live run's id, or a session's id from a manifest (`machines[].session`).
 - Your key goes to the address your sign-in names and nowhere else, also when that address sends the call on.
-- `--get` writes them to `data/raw/readings/<record>/` in the run's folder, which a project does not commit; `--to`
-  names another folder. Each file is checked against its SHA-256, and one that is there already is not fetched again.
-- You get what the lab's Runs page shows you: your own runs, or everybody's when you are an administrator of the
-  organization. In a project's sandbox nobody is signed in, and the command says which page to open.
+- `--get` writes them to `data/raw/readings/<record>/` in the run's folder or the lab's project, which is not committed;
+  `--to` names another folder. Each file is checked against its SHA-256, and one that is there already is not fetched again.
+- Both commands give what the lab's Runs page shows you: your own runs, or everybody's when you are an administrator of the
+  lab or of its organization. On your computer they use your own `qupai` sign-in. In a lab project's sandbox, where nobody
+  is signed in, they use the project's key, and see the runs of that lab alone.
+- A run that an administrator of the lab deleted is said to be one, with who did it and when.
 - A file over 64 MiB stays on the lab's computer: it is listed, with the folder it is in. What a script wrote itself
   (`lab.save`, `data/raw/`) is in the run's folder and not in the record.
 
