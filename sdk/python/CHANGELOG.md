@@ -1,5 +1,14 @@
 # Changelog: the Lab SDK (`qupai-lab`)
 
+## [0.12.0](https://github.com/QuSpect/qupai-lab-plugin/compare/sdk-v0.11.0...sdk-v0.12.0) (2026-12-26)
+
+
+### Features
+
+* **sdk:** qupai-lab runs lists a lab's past runs, and a lab project reads them with its key ([6ebaa06](https://github.com/QuSpect/qupai-lab-plugin/commit/6ebaa067c9c21d59dce81b371394fd879de42f2f))
+* **sdk:** qupai-lab runs lists a lab's past runs, and a lab project reads them with its key ([c5978cd](https://github.com/QuSpect/qupai-lab-plugin/commit/c5978cd4cb12fbbfc1abbd42f3fb5b4cc28decd1))
+* **sdk:** readings says when a run was deleted, by whom and when ([07340bb](https://github.com/QuSpect/qupai-lab-plugin/commit/07340bb059452ac93f8e48aa5508f1a31ec55483))
+
 ## [0.11.0](https://github.com/QuSpect/qupai-lab-plugin/compare/sdk-v0.10.0...sdk-v0.11.0) (2026-12-25)
 
 
