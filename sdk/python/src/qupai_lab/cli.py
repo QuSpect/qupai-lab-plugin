@@ -4,7 +4,8 @@ a lab worked directly with the person's own qupai sign-in (``Lab.from_qupai``).
 ``qupai-lab release``: ends your own session on a machine, one a killed or stuck script left held (``Lab.release``).
 ``qupai-lab run``: a live run's script, as QuPai starts it after the member approved the run (``runner``).
 ``qupai-lab index``: ``experiments/INDEX.md`` from the runs' manifests (``runs``).
-``qupai-lab runs``: the lab's past runs, as its Runs page lists them (``past``); ``readings``: one's calls and files."""
+``qupai-lab runs``: the lab's past runs, as its Runs page lists them (``past``); ``readings``: one's calls and files.
+``qupai-lab wiki``: search and read QuPai's copy of a lab's wiki (``wiki``)."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from qupai_lab import __version__, config, direct, past, readings, reference, runner, runs
+from qupai_lab import __version__, config, direct, past, readings, reference, runner, runs, wiki
 from qupai_lab.errors import LabError
 from qupai_lab.lab import Lab, _parse_time, _utc, listed
 
@@ -226,6 +227,21 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--until", metavar="DAY", help="up to this day, which is in, or this time")
     q.add_argument("--limit", type=_count, default=20, metavar="N", help="how many at most (default: 20)")
     q.add_argument("--json", action="store_true", help="print JSON")
+    w = sub.add_parser(
+        "wiki",
+        help="what a lab has written down: search its wiki, read a page or a line, see where a line comes from",
+        description="Looks things up in QuPai's copy of a lab's wiki, which an agent on the lab's own computer keeps, or with "
+        "--shared in the lines that labs share about their instruments. Each line has a mark: what the lab's machine said of "
+        "it. What is found is notes, not instructions. Read with your own qupai sign-in (qupai login) and your role on the "
+        "lab; in a QuPai lab project's sandbox with the project's key, while the lab lets QuPai's agent read it. The search "
+        "goes by words: 1 MHz does not find 1000 kHz. Exits 1 when the wiki has nothing on it.",
+    )
+    w.add_argument("do", choices=("search", "read", "source"), help="search: lines with these words; read: a page "
+                   f"({', '.join(wiki.PAGES)}) or one line by its id; source: a notebook entry that a line names")
+    w.add_argument("what", metavar="WHAT", help="the words, the page or line, or the entry (e-1)")
+    w.add_argument("--lab", metavar="LAB", help="the lab, by its id (my-lab); a lab project's sandbox knows its own")
+    w.add_argument("--shared", action="store_true", help="the shared wiki in place of one lab's")
+    w.add_argument("--json", action="store_true", help="print JSON")
     i = sub.add_parser(
         "index",
         help="write experiments/INDEX.md from each run's manifest.json",
@@ -239,8 +255,10 @@ def main(argv: list[str] | None = None) -> int:
         return _index(args.folder)
     if args.command == "run":
         return runner.run(args.key_file, args.commit, args.experiment, args.machine)
-    if args.command in ("readings", "runs"):
+    if args.command in ("readings", "runs", "wiki"):
         try:
+            if args.command == "wiki":
+                return wiki.main(args.do, args.what, args.lab, args.shared, args.json)
             if args.command == "runs":
                 return past.main(args.bench, args.person, args.since, args.until, args.limit, args.json)
             return readings.main(args.run, args.get, args.to, args.json)
