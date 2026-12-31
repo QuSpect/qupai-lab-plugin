@@ -61,6 +61,7 @@ checks every write against its limits before it reaches an instrument.
 | `qupai-lab release <machine>` | Ends your own session on a machine, one a killed or stuck script left held |
 | `qupai-lab runs` | The lab's past runs, done by hand, by an agent or by a script: when, on which machine, whose and what for |
 | `qupai-lab readings <run>` | A run's raw readings, as the lab's computer sent them to QuPai: lists them, `--get` fetches them |
+| `qupai-lab wiki` | Searches and reads what a lab has written down, where it keeps a copy of its wiki in QuPai |
 | `qupai-lab run` | A live run's script, as QuPai starts it after the member approved the run |
 | `qupai-lab index` | Writes `experiments/INDEX.md` from the runs' manifests |
 
